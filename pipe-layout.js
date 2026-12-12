@@ -189,9 +189,38 @@ function structuresSVG(L,path){
  }
  return h+'</g>';
 }
+// vr015.2: 組合せの範囲を寸法線で示す（「パターンA（1本～75本）」）。文字・間隔は画面の拡大率に合わせる（updateDisplay で描き直す）。
+function patternRanges(L){
+ const out=[];
+ [...L.joints].sort((a,b)=>a.no-b.no).forEach(j=>{const m=j.mat,key=m.pattern+'|'+m.pul,last=out[out.length-1];
+  if(last&&last.key===key&&last.toJ===j.no-1){last.toJ=j.no;}else out.push({key,m,fromJ:j.no,toJ:j.no});});
+ return out.map(r=>({...r,from:r.fromJ,to:Math.min(r.toJ+1,L.pipes.length),color:color(L,r.m),
+  text:(r.m.pattern==='PB'?(r.m.pul?'パルリングのみ':'伝達材なし'):'パターン'+r.m.pattern)+`（${r.fromJ}本～${Math.min(r.toJ+1,L.pipes.length)}本）`}));
+}
+function dimsInner(L,scale){
+ const sc=scale>0?scale:1,off=30/sc,row=26/sc,tk=5/sc,fs=12/sc;
+ const nOf=p=>({x:-Math.sin(p.th),y:Math.cos(p.th)});
+ const side=L.pipes.reduce((a,p)=>a+nOf(p).y,0)>0?-1:1;   // 画面の上側（BP などの文字の反対側）に引く
+ const pt=(P,p,d)=>{const n=nOf(p);return [P.X+side*n.x*d,P.Y+side*n.y*d];};
+ let h='';
+ patternRanges(L).forEach((r,i)=>{
+  const ps=L.pipes.slice(r.from-1,r.to);if(!ps.length)return;
+  const d=ps[0].outer/2+off+(i%2)*row,c=r.color;
+  const line=[pt(ps[0].front,ps[0],d),...ps.map(p=>pt(p.rear,p,d))];
+  h+=`<path d="M${line.map(q=>q.join(',')).join(' L')}" fill="none" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
+  const ends=[[ps[0].front,ps[0]],[ps[ps.length-1].rear,ps[ps.length-1]]];
+  ends.forEach(([P,p])=>{const a=pt(P,p,p.outer/2+2/sc),b=pt(P,p,d+tk);h+=`<path d="M${a.join(',')} L${b.join(',')}" stroke="${c}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+   const q=pt(P,p,d);h+=`<circle cx="${q[0]}" cy="${q[1]}" r="${2.2/sc}" fill="${c}"/>`;});
+  // 文字は範囲の真ん中の管の位置に、線の外側へ。逆さにならないよう向きをそろえる
+  const mid=ps[Math.floor(ps.length/2)],C={X:(mid.front.X+mid.rear.X)/2,Y:(mid.front.Y+mid.rear.Y)/2},t=pt(C,mid,d+fs*.85);
+  let deg=mid.th*180/Math.PI;if(deg>90)deg-=180;if(deg<-90)deg+=180;
+  h+=`<text x="${t[0]}" y="${t[1]}" font-size="${fs}" fill="${c}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${deg} ${t[0]} ${t[1]})" style="paint-order:stroke;stroke:#fff;stroke-width:${3/sc}px">${esc(r.text)}</text>`;
+ });
+ return h;
+}
 function svg(L){
  const all=L.pipes.flatMap(p=>polygon(p,0,p.len,p.outer/2));for(const S of structures(L)){const r=S.kind==='shaft'?S.rOut:S.R+S.t;all.push([S.c.X-r,S.c.Y-r],[S.c.X+r,S.c.Y+r+.3]);}if(L.arr.R){const c=L.rt.at(L.arr.center);all.push([c.X-L.arr.R,c.Y-L.arr.R],[c.X+L.arr.R,c.Y+L.arr.R]);}
- const minX=Math.min(...all.map(p=>p[0])),maxX=Math.max(...all.map(p=>p[0])),minY=Math.min(...all.map(p=>p[1])),maxY=Math.max(...all.map(p=>p[1])),pad=Math.max(1,(maxX-minX)*.025),W=maxX-minX+pad*2,H=maxY-minY+pad*2;
+ const minX=Math.min(...all.map(p=>p[0])),maxX=Math.max(...all.map(p=>p[0])),minY=Math.min(...all.map(p=>p[1])),maxY=Math.max(...all.map(p=>p[1])),pad=Math.max(2,(maxX-minX)*.06),W=maxX-minX+pad*2,H=maxY-minY+pad*2;
  const path=pts=>'M'+pts.map(p=>p.map(v=>f(v,6)).join(',')).join(' L')+' Z',lw=.0012;
  let h=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX-pad} ${minY-pad} ${W} ${H}" class="pl-drawing pl-overview" role="img" aria-label="実寸管割付図" style="display:block;width:100%;height:100%;background:white;touch-action:none"><style>
 .pl-drawing,.pl-drawing *{user-select:none;-webkit-user-select:none;caret-color:transparent}
@@ -218,10 +247,9 @@ function svg(L){
   const m=j.mat,c=color(L,m);
   h+=`<g data-joint="${j.no}"><title>目地${j.no} 左${f(j.left,1)}mm 右${f(j.right,1)}mm（材料は変形させず描画）</title>`;
   for(const shape of materialPolygons(j,L.pitch))h+=`<path data-material="${shape.kind}" d="${path(shape.points)}" fill="${shape.kind==='PB'?'#aa793b':c}" fill-opacity="${shape.projection?.45:1}" stroke="none"><title>${shape.projection?'上下90°材の平面投影':'全周材の平面断面'} 厚さ${shape.thick}mm</title></path>`;
-  const prev=L.joints[j.no-2]?.mat;
-  if(!prev||prev.pattern!==m.pattern||prev.pul!==m.pul){const p=j.frontPipe,x=(p.front.X+p.rear.X)/2,y=(p.front.Y+p.rear.Y)/2-p.outer/2-.3;h+=`<text x="${x}" y="${y}" font-size=".2" text-anchor="middle" fill="${c}">${esc(m.pattern==='PB'?(m.pul?'パル':'なし'):m.pattern)}</text>`;}
   h+='</g>';
  });
+ h+=`<g class="pl-dims">${dimsInner(L,1000/W)}</g>`;
  const label=(s,txt,c,row=0)=>{const q=L.rt.at(s),y=q.Y+Math.max(...L.pipes.map(p=>p.outer))/2+.25+row*.25;return `<g class="pl-survey"><circle cx="${q.X}" cy="${q.Y}" r=".035" fill="${c}"/><path d="M${q.X} ${q.Y+.1}V${y-.16}" fill="none" stroke="${c}" stroke-width=".004"/><text x="${q.X}" y="${y}" font-size=".16" fill="${c}" text-anchor="middle">${txt}</text></g>`;};
  h+=label(0,'BP','#334155')+label(L.launch,'発進坑口','#334155')+label(L.rt.total-L.arr.off,'到達坑口','#334155');
  L.rt.segs.filter(g=>g.k).forEach(g=>{h+=label(g.s,'BC'+g.curveNo,'#334155')+label(g.s+g.L,'EC'+g.curveNo,'#334155');});
@@ -247,6 +275,7 @@ function updateDisplay(svg,L){
  svg.classList.remove('pl-overview','pl-section','pl-detail-view');
  svg.classList.add(mode==='detail'?'pl-detail-view':'pl-'+mode);
  svg.dataset.display=mode;
+ const dg=svg.querySelector('.pl-dims');if(dg&&dg.dataset.scale!==String(scale)){dg.innerHTML=dimsInner(L,scale);dg.dataset.scale=String(scale);}
  const pitch=Math.min(...L.pipes.filter(p=>!p.partial).map(p=>p.len))*scale;
  const stride=[1,5,10,20,50,100,200,500,1000].find(n=>n*pitch>=42)||1000;
  svg.querySelectorAll('[data-pipe]').forEach(g=>{
