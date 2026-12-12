@@ -1341,7 +1341,7 @@ const APP_BUILD = 'M_APP_049';
 const APP_BUILD_DATE = '2026-12-13';
 // 更新番号。service-worker.js の CACHE_NAME と必ず同じ文字にする（版を上げるときは両方のファイルを同じ置き換えで直す）。
 // 画面に出して、新しい版に入れ替わったかを確かめられるようにする（2026-12-13）
-const APP_CACHE = 'm-app-005-v142';
+const APP_CACHE = 'm-app-005-v143';
 function applyBuildLabel() {
   const label = `${APP_BUILD}（${APP_BUILD_DATE}）・更新 ${APP_CACHE.replace(/^m-app-005-/, '')}`;
   document.title = `MYcurve 推進力設計 ${APP_BUILD}`;
@@ -4480,7 +4480,32 @@ function updateInputReadiness() {
 }
 
 // 2026-12-13：推進力を計算して、そのまま軸力検証へ（計算書の確認画面→軸力検証）。入力チェックのカードの主ボタン
+// 2026-12-13：呼び径の欄だけが書き換わり、外径などは別の径のまま、という食い違いを止める。
+// 実際に呼び径だけ 250・外径 0.960（800 の値）のまま軸力検証へ渡り、管割付図と判定がずれたことがある（原因は未特定）。
+function pipeDiaMismatch() {
+  const dia = parseInt(v('pipeDia'));
+  const cat = v('pipeCategory') || 'hume', grade = v('pipeGrade') || '1shu';
+  const tbl = (PIPE_DB[cat] || {})[grade];
+  if (!tbl) return null;   // 鋼管：手入力なので比べない
+  const s = cat === 'hume' ? humePipeData(grade, dia, n('pipeStrength')) : tbl[dia];
+  if (!s) return null;
+  const outer = n('pipeOuter');
+  if (Math.abs(s.outer - outer) < 0.0015) return null;
+  return `呼び径 ${dia} の外径は ${s.outer.toFixed(3)} m ですが、外径の欄は ${outer.toFixed(3)} m です。`;
+}
+function stopIfPipeDiaMismatch() {
+  const msg = pipeDiaMismatch();
+  if (!msg) return false;
+  alert(msg + '\n呼び径と管の寸法が合っていないので、先へ進みません。\n基本情報タブの「推進管仕様」で、呼び径を選び直してください。');
+  showPage(1);
+  const sel = document.getElementById('pipeDia');
+  const card = sel && sel.closest('.card');
+  if (card) card.classList.add('open');
+  if (sel) { sel.scrollIntoView({ block: 'center' }); sel.focus(); }
+  return true;
+}
 function runCalcAndGoJikuryoku() {
+  if (stopIfPipeDiaMismatch()) return;
   updateInputReadiness();
   if (!inputReadinessItems().allOk) { showToast('必須入力が揃っていません'); return; }
   calculate();
@@ -10961,6 +10986,7 @@ function reviewGo() {
 }
 
 function openJikuryoku() {
+  if (stopIfPipeDiaMismatch()) return;   // 2026-12-13：食い違ったまま渡さない
   const payload = {
     format: 'MYCURVE_HANDOFF_v1',
     openedAt: new Date().toISOString(),
