@@ -150,8 +150,47 @@ function materialPolygons(j,pitch){
  }
  return shapes;
 }
+// vr015.2: 立坑・人孔の形（曲線総合プログラムの shaft 入力から）。発進は BP、到達は EP（人孔芯）基準。
+function structures(L){
+ const sh=L.project?.shaft||{},rt=L.rt,out=[];
+ const wall=(D,g)=>(WALL[D]?.[(+g||1)-1]||0)/1000;
+ const ring=(side)=>{const rIn=(+sh[side+'CircleD']||0)/2;if(!(rIn>0))return null;
+  if(sh[side+'CircleCasing']==='liner'){const nom=(+sh[side+'LinerNominalD']||0)/2;return {rIn,rNom:nom||null,rOut:Math.max(rIn,nom+.025)};}
+  const od=(+sh[side+'CasingOD']||0)/2;return {rIn,rNom:null,rOut:Math.max(rIn,od)};};
+ // 発進
+ if(sh.launchMode!=='direct'&&sh.launchType==='circle'){
+  const bp=rt.at(0),q=rt.at(Math.min(.05,rt.total/2)),d=Math.hypot(q.X-bp.X,q.Y-bp.Y)||1,u={x:(q.X-bp.X)/d,y:(q.Y-bp.Y)/d},off=+sh.launchShaftCenterOff||0;
+  const r=ring('launch');if(r)out.push({kind:'shaft',side:'launch',c:{X:bp.X-u.x*off,Y:bp.Y-u.y*off},...r,label:'発進立坑 φ'+f((r.rNom||r.rOut)*2,3)});
+  const D=+sh.launchMhSize||0;if(D>0)out.push({kind:'mh',side:'launch',c:bp,R:D/2,t:wall(D,sh.launchMhGrade),label:'人孔 φ'+Math.round(D*1000)});
+ }
+ // 到達
+ const ep=rt.at(rt.total);
+ if(sh.arrivalMode!=='direct'){
+  if(sh.arrivalType==='circle'){const r=ring('arrival');if(r)out.push({kind:'shaft',side:'arrival',c:ep,...r,label:'到達立坑 φ'+f((r.rNom||r.rOut)*2,3)});}
+  const D=sh.arrivalType==='manhole'?(+sh.manholeSize||1.2):(+sh.arrivalInnerD||0);
+  if(D>0)out.push({kind:'mh',side:'arrival',c:ep,R:D/2,t:wall(D,sh.manholeGrade),label:(sh.arrivalType==='manhole'?'人孔':'仕上がり人孔')+' φ'+Math.round(D*1000)});
+ }
+ return out;
+}
+function structuresSVG(L,path){
+ const ann=(c,r1,r2)=>`M${c.X+r2},${c.Y} A${r2},${r2} 0 1 0 ${c.X-r2},${c.Y} A${r2},${r2} 0 1 0 ${c.X+r2},${c.Y} Z M${c.X+r1},${c.Y} A${r1},${r1} 0 1 1 ${c.X-r1},${c.Y} A${r1},${r1} 0 1 1 ${c.X+r1},${c.Y} Z`;
+ let h='<g class="pl-structure">';
+ for(const S of structures(L)){
+  if(S.kind==='shaft'){
+   h+=`<path d="${ann(S.c,S.rIn,S.rOut)}" fill="#94a3b8" fill-opacity=".45" fill-rule="evenodd" stroke="#475569" stroke-width=".008"/>`;
+   if(S.rNom)h+=`<circle cx="${S.c.X}" cy="${S.c.Y}" r="${S.rNom}" fill="none" stroke="#64748b" stroke-width=".005" stroke-dasharray=".08 .03 .02 .03"/>`;
+   h+=`<path d="M${S.c.X-.06},${S.c.Y}H${S.c.X+.06}M${S.c.X},${S.c.Y-.06}V${S.c.Y+.06}" stroke="#64748b" stroke-width=".006"/>`;
+   h+=`<text x="${S.c.X}" y="${S.c.Y+S.rOut+.45}" font-size=".16" fill="#334155" text-anchor="middle">${esc(S.label)}</text>`;
+  } else {
+   const dash=S.side==='launch'?' stroke-dasharray=".05 .03"':'';
+   h+=`<path d="${ann(S.c,S.R,S.R+S.t)}" fill="#cbd5e1" fill-opacity=".7" fill-rule="evenodd" stroke="#475569" stroke-width=".008"${dash}/>`;
+   h+=`<text x="${S.c.X}" y="${S.c.Y-S.R-S.t-.08}" font-size=".13" fill="#475569" text-anchor="middle">${esc(S.label)}</text>`;   // 下は BP・坑口の文字があるので上に
+  }
+ }
+ return h+'</g>';
+}
 function svg(L){
- const all=L.pipes.flatMap(p=>polygon(p,0,p.len,p.outer/2));if(L.arr.R){const c=L.rt.at(L.arr.center);all.push([c.X-L.arr.R,c.Y-L.arr.R],[c.X+L.arr.R,c.Y+L.arr.R]);}
+ const all=L.pipes.flatMap(p=>polygon(p,0,p.len,p.outer/2));for(const S of structures(L)){const r=S.kind==='shaft'?S.rOut:S.R+S.t;all.push([S.c.X-r,S.c.Y-r],[S.c.X+r,S.c.Y+r+.3]);}if(L.arr.R){const c=L.rt.at(L.arr.center);all.push([c.X-L.arr.R,c.Y-L.arr.R],[c.X+L.arr.R,c.Y+L.arr.R]);}
  const minX=Math.min(...all.map(p=>p[0])),maxX=Math.max(...all.map(p=>p[0])),minY=Math.min(...all.map(p=>p[1])),maxY=Math.max(...all.map(p=>p[1])),pad=Math.max(1,(maxX-minX)*.025),W=maxX-minX+pad*2,H=maxY-minY+pad*2;
  const path=pts=>'M'+pts.map(p=>p.map(v=>f(v,6)).join(',')).join(' L')+' Z',lw=.0012;
  let h=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX-pad} ${minY-pad} ${W} ${H}" class="pl-drawing pl-overview" role="img" aria-label="実寸管割付図" style="display:block;width:100%;height:100%;background:white;touch-action:none"><style>
@@ -166,6 +205,7 @@ function svg(L){
 .pl-number{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
 .pl-selected .pl-outer{stroke:#c02626;fill:#fee2e2}
 </style><defs><pattern id="plh" width=".04" height=".04" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V.04" stroke="#c8ced3" stroke-width=".008"/></pattern></defs>`;
+ h+=structuresSVG(L,path);
  L.pipes.forEach(p=>{
   const mat=L.joints[p.no-1]?.mat||material(L.settings,p.no,L.pitch),c=color(L,mat),poly=(a,b,r,fill,stroke,cls)=>`<path class="${cls}" d="${path(polygon(p,a,b,r))}" fill="${fill}" stroke="${stroke}" stroke-width="${lw}"/>`;
   // 輪郭線を管体の内側で切り抜く。線幅を大きくしても目地・材料へはみ出させない。
@@ -190,6 +230,12 @@ function svg(L){
   const b=polygon(p,p.len,p.len,p.outer/2),area=[...cut,[b[2][0],b[2][1]],[b[1][0],b[1][1]]];
   h+=`<circle cx="${c.X}" cy="${c.Y}" r="${L.arr.R}" fill="none" stroke="#64748b" stroke-width=".015"/><path d="${path(area)}" fill="#ef4444" fill-opacity=".25"/><path d="M${cut.map(q=>q.join(',')).join(' L')}" fill="none" stroke="#dc2626" stroke-width=".012" stroke-dasharray=".03 .02"/>`;
   h+=label(L.arr.center,'到達人孔芯','#dc2626',2);
+ }
+ if(L.launchEnd>0){const sh=L.project?.shaft||{},R=(+sh.launchMhSize||0)/2,c=L.rt.at(0),p=L.pipes[L.pipes.length-1],u={x:Math.cos(p.th),y:Math.sin(p.th)},n={x:-Math.sin(p.th),y:Math.cos(p.th)},cut=[];
+  for(let k=0;k<=60;k++){const y=-p.outer/2+p.outer*k/60,x=Math.sqrt(Math.max(0,R**2-y*y));cut.push([c.X+u.x*x+n.x*y,c.Y+u.y*x+n.y*y]);}
+  const b=polygon(p,0,0,p.outer/2),area=[...cut,[b[2][0],b[2][1]],[b[1][0],b[1][1]]];
+  h+=`<path d="${path(area)}" fill="#ef4444" fill-opacity=".25"/><path d="M${cut.map(q=>q.join(',')).join(' L')}" fill="none" stroke="#dc2626" stroke-width=".012" stroke-dasharray=".03 .02"/>`;
+  h+=label(L.launchEnd,'管端（人孔内面）','#dc2626',1);
  }
  h+=label(L.arr.tip,'押切端面','#dc2626',1);return h+'</svg>';
 }
