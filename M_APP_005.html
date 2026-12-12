@@ -836,23 +836,21 @@ tr.row-selected{background:#eff6ff}
       管長・路線長から本数を割り出し、各管が通過する区間（直線／曲線）ごとに必要な継手・クッション仕様を判定します。複数の曲線にまたがる管は、最も目地が広く開く曲線の仕様に合わせます。<br>
       本数は「管長 ＋ 目地開口長」を1本分のピッチとして数えます（曲線は内側の弧長基準）。開口長は軸力検証ソフトの照査結果があればその値を、無ければ S₄−つぶれ代の見積り値を使います。
     </div>
-    <div style="margin-bottom:6px">
-      <button class="big-btn ok" style="width:100%" onclick="openJikuryokuFromAlignment()"><span style="font-size:20px">🔩</span>軸力検証を開いて伝達材を選定する</button>
-      <div style="color:var(--sub);font-size:11px;margin-top:3px">線形（IP間距離・曲線諸元）を入れ終えたら押してください。<b>推進力を計算し、計算書（入力・条件・線形図・総合判定）を全画面で確認</b>してから軸力検証が開きます。軸力検証で選んだ推進力伝達材と目地開口長は、ここへ戻せます。</div>
-    </div>
+    <!-- 2026-12-13：ここにあった「軸力検証を開いて伝達材を選定する」は、推進力計算より前に出て順番が逆だったので、下の「入力チェック」カードのボタンにまとめた -->
     <div id="pipeScheduleResult"><div class="note-box">曲線区間を追加すると表示されます。</div></div>
   </div>
 
   <!-- 92章: 入力が揃ったかを確認して、推進力計算→軸力検証へ進むための「次へ」カード -->
   <div class="card accordion open" id="readinessCard">
-    <div class="card-title accent" onclick="toggleAccordion(this)">✅ 入力チェック → 推進力計算へ</div>
+    <div class="card-title accent" onclick="toggleAccordion(this)">✅ 入力チェック → 推進力計算 → 軸力検証</div>
     <div class="note-box" style="font-size:11px;margin-bottom:8px">
-      推進力計算に必要な入力が揃っているかを確認します。揃っていれば下のボタンで計算を実行し、推進力タブへ移動します。
+      推進力計算に必要な入力が揃っているかを確認します。揃っていれば下のボタンで<b>推進力を計算し、そのまま軸力検証へ</b>進みます（途中で計算書の確認画面が出ます）。
     </div>
     <div id="readinessList"></div>
-    <button class="big-btn ok" style="width:100%;margin-top:8px" id="readinessGoBtn" onclick="runCalcAndGoForce()">
-      <span style="font-size:20px">⚡</span>推進力を計算して次へ進む
+    <button class="big-btn ok" style="width:100%;margin-top:8px" id="readinessGoBtn" onclick="runCalcAndGoJikuryoku()">
+      <span style="font-size:20px">⚡</span>推進力を計算して軸力検証へ
     </button>
+    <button class="big-btn secondary" style="width:100%;margin-top:6px;min-height:36px;font-size:13px" onclick="runCalcAndGoForce()">推進力だけ計算して推進力タブを見る</button>
     <div style="color:var(--sub);font-size:11px;margin-top:4px">
       管割付図で管番号ごとに伝達材を指定し、推進力計算後に同じ管割で照査します。
     </div>
@@ -1343,7 +1341,7 @@ const APP_BUILD = 'M_APP_049';
 const APP_BUILD_DATE = '2026-12-13';
 // 更新番号。service-worker.js の CACHE_NAME と必ず同じ文字にする（版を上げるときは両方のファイルを同じ置き換えで直す）。
 // 画面に出して、新しい版に入れ替わったかを確かめられるようにする（2026-12-13）
-const APP_CACHE = 'm-app-005-v140';
+const APP_CACHE = 'm-app-005-v141';
 function applyBuildLabel() {
   const label = `${APP_BUILD}（${APP_BUILD_DATE}）・更新 ${APP_CACHE.replace(/^m-app-005-/, '')}`;
   document.title = `MYcurve 推進力設計 ${APP_BUILD}`;
@@ -4481,6 +4479,19 @@ function updateInputReadiness() {
   }
 }
 
+// 2026-12-13：推進力を計算して、そのまま軸力検証へ（計算書の確認画面→軸力検証）。入力チェックのカードの主ボタン
+function runCalcAndGoJikuryoku() {
+  updateInputReadiness();
+  if (!inputReadinessItems().allOk) { showToast('必須入力が揃っていません'); return; }
+  calculate();
+  const err = document.getElementById('calcError');
+  if (!lastCalcResult || (err && err.style.display !== 'none')) {
+    showToast('推進力計算でエラーになりました。入力を確認してください');
+    showPage(2);
+    return;
+  }
+  openReview();
+}
 // 計算して推進力タブへ移動する。calculate() が赤字で止まったときはこのタブに留まる。
 function runCalcAndGoForce() {
   updateInputReadiness();
