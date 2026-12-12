@@ -2852,6 +2852,11 @@ function shaftGeometry() {
     L.w = n('launchW') || 0; L.len = n('launchLdim') || 0; L.cOff = n('launchOffset') || 0;
   }
   L.cx = -L.cOff;
+  // 049.1: 立坑内の空伏部。到達と同じ考え方で、管の外面左右が人孔内面に届く位置（BP から a＝√(R²−r²)）まで管が要る
+  if (L.mh && spL.D > 0 && L.mh.d / 2 > spL.D / 2) {
+    const Rm = L.mh.d / 2, rp = spL.D / 2;
+    L.a = Math.sqrt(Rm * Rm - rp * rp); L.missing = Rm - L.a;
+  } else { L.a = null; L.missing = 0; }
   // 到達
   const at = shaftModes.arrival === 'direct' ? 'direct' : shaftTypes.arrival;
   const A = { type: at, total, kou: total - calcShaftDist('arrival'), mh: null };
@@ -2898,6 +2903,14 @@ function drawShaftsOnAlignment(ctx, tx, ty, scale, segs, ep, endAz) {
     if (G.pipeL.Di * scale > 4) { path(); ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = G.pipeL.Di * scale; ctx.stroke(); }
   }
   const big = r => r * scale > 14;
+  // 049.1: 発進側の空伏部（坑口〜人孔内面に届く管端）を点線で描く
+  if (G.L.a != null && G.L.kou > G.L.a && G.pipeL.D > 0) {
+    const h = G.pipeL.D / 2, a = G.L.a, b = G.L.kou;
+    ctx.save(); ctx.setLineDash([5, 3]); ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    [[P0(b, -h), P0(a, -h)], [P0(a, -h), P0(a, h)], [P0(a, h), P0(b, h)]].forEach(([p, q]) => { ctx.moveTo(tx(p), ty(p)); ctx.lineTo(tx(q), ty(q)); });
+    ctx.stroke(); ctx.restore();
+  }
   // 発進立坑
   const L = G.L, cL = P0(L.cx);
   if (L.type === 'circle' && L.rIn > 0) {
@@ -2947,7 +2960,7 @@ function shaftDetailSVG(side) {
   const S = side === 'launch' ? G.L : G.A;
   const pipe = side === 'launch' ? G.pipeL : G.pipeA;
   if (S.type === 'direct') return '';
-  const W = 640, pad = 28, dimH = 132, top = 58;
+  const W = 640, pad = 28, dimH = side === 'launch' ? 160 : 132, top = 58;
   // 局所座標 u[m]：発進は BP=0、到達は EP（人孔芯）=0
   const o = side === 'launch' ? 0 : G.total;
   const cx = side === 'launch' ? S.cx : 0;
@@ -2986,7 +2999,7 @@ function shaftDetailSVG(side) {
       + `<line x1="${X(a)}" y1="${Y(pipe.Di / 2)}" x2="${X(b)}" y2="${Y(pipe.Di / 2)}" stroke="#64748b" stroke-width="0.7"${st}/>`
       + `<line x1="${X(a)}" y1="${Y(-pipe.Di / 2)}" x2="${X(b)}" y2="${Y(-pipe.Di / 2)}" stroke="#64748b" stroke-width="0.7"${st}/>`;
   };
-  if (side === 'launch') { s += pipeRect(Math.max(u0 + 0.2, 0), kou, true) + pipeRect(kou, u1, false); }
+  if (side === 'launch') { s += pipeRect(S.a != null ? S.a : Math.max(u0 + 0.2, 0), kou, true) + pipeRect(kou, u1, false); }
   else { s += pipeRect(u0, kou, false) + pipeRect(kou, tip, true); }
   // 人孔
   if (S.mh) {
@@ -2995,6 +3008,8 @@ function shaftDetailSVG(side) {
     s += `<circle cx="${mc.x}" cy="${mc.y}" r="${r1}" fill="none" stroke="#475569" stroke-width="1.2"${side === 'launch' ? ' stroke-dasharray="6 3"' : ''}/>`;
     s += `<circle cx="${mc.x}" cy="${mc.y}" r="${r2}" fill="none" stroke="#475569" stroke-width="1.2"${side === 'launch' ? ' stroke-dasharray="6 3"' : ''}/>`;
   }
+  // 049.1: 発進側の空伏部の点線は人孔の塗りの上に重ねて見えるようにする
+  if (side === 'launch' && S.a != null) s += pipeRect(S.a, kou, true);
   // 点
   const cross = (u, col) => `<path d="M${X(u) - 6},${Y(0)} h12 M${X(u)},${Y(0) - 6} v12" stroke="${col}" stroke-width="1.6"/>`;
   s += cross(0, '#0f172a');
@@ -3005,7 +3020,7 @@ function shaftDetailSVG(side) {
     return `<line x1="${X(u)}" y1="${Y(h)}" x2="${X(u)}" y2="${Y(-h)}" stroke="${col}" stroke-width="2"/>`
       + `<text x="${X(u)}" y="${up ? Y(h) - 4 : Y(-h) + 12}" font-size="11" fill="${col}" text-anchor="middle" font-weight="bold">${txt}</text>`;
   };
-  s += vline(kou, '#dc2626', side === 'launch' ? '発進坑口' : '到達坑口', true);
+  s += vline(kou, '#dc2626', side === 'launch' ? '発進坑口' : '到達坑口', side !== 'launch');   // 発進は BP の文字と重ならないよう下に
   if (side === 'arrival' && tip != null) s += vline(tip, '#2563eb', '押切端面', false);
   // 注記
   const tx = (x, y, t, a, col, sz) => `<text x="${x}" y="${y}" font-size="${sz || 11}" fill="${col || '#0f172a'}" text-anchor="${a || 'middle'}">${esc(t)}</text>`;
@@ -3025,6 +3040,7 @@ function shaftDetailSVG(side) {
   };
   if (side === 'launch') {
     s += dim(0, kou, 0, `BP〜坑口 ${f3(kou)}` + (S.note ? `（${S.note}）` : ''));
+    if (S.a != null && kou > S.a) s += dim(S.a, kou, 4, `空伏部 ${f3(kou - S.a)}（管端〜BP ${f3(S.a)}）`);
     if (Math.abs(cx) > 1e-6) s += dim(cx, 0, 1, `立坑中心〜BP ${f3(-cx)}`);
     if (S.rIn > 0 && S.type === 'circle') {
       s += dim(0, cx + (S.rNom || S.rIn), 2, `BP〜立坑${S.rNom ? '呼び径面' : '内面'} ${f3(cx + (S.rNom || S.rIn))}`);
@@ -3043,6 +3059,7 @@ function shaftDetailSVG(side) {
   if (S.mh) items.push(`${side === 'launch' ? '立坑内の人孔 ' : ''}${S.mh.label}（壁厚 ${Math.round(S.mh.t * 1000)}mm）`);
   items.push(`推進管 外径φ${f3(pipe.D)}・内径φ${f3(pipe.Di)}`);
   if (side === 'launch' && G.bpToBC != null) items.push(`BP〜BC ${f3(G.bpToBC)}（坑口〜BC ${f3(G.bpToBC - kou)}）`);
+  if (side === 'launch' && S.a != null) items.push(`管の欠け ${f3(S.missing)}（管外面が人孔内面に届く長さまで管を入れる）`);
   if (side === 'arrival' && S.stop && S.stop.mode === 'inner') items.push(`管の欠け ${f3(S.stop.missing)}（管外面が人孔内面に届くまで押す）`);
   s += `<text x="${pad}" y="15" font-size="13" font-weight="bold" fill="#0f172a">${title}</text>`;
   // 説明は2行に分けて左寄せ（右寄せ1行だと見出しと重なる）
