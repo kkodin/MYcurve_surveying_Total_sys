@@ -1,6 +1,6 @@
 <!-- 軸力検証ソフト HTML版 — Excel vol_1.9 の計算エンジンを忠実移植 -->
 <meta charset="utf-8">
-<title>軸力検証ソフト（HTML版 vr015 2026-12-13 02:20）</title>
+<title>軸力検証ソフト（HTML版 vr015 2026-12-13 02:26）</title>
 <style>
   :root{
     --bg:#f4f6f8; --panel:#fff; --ink:#1a2733; --sub:#5b6b7a; --line:#d5dee6;
@@ -62,6 +62,13 @@
   .chartbox .ct{font-size:12px;color:var(--sub);margin-bottom:2px;text-align:center}
   svg{width:100%;height:auto;display:block}
   .note{font-size:12px;color:var(--sub);margin-top:8px}
+  /* 説明文（見出し＋箇条書き）2026-12-13：何について書いてあるかを見出しで示す */
+  .guide{font-size:13px;line-height:1.7;color:var(--text,#222);background:#f7f9fb;border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-top:10px}
+  .guide .g-h{font-weight:700;color:var(--head);font-size:13.5px;margin:10px 0 2px;padding-left:8px;border-left:4px solid var(--head)}
+  .guide .g-h:first-child{margin-top:0}
+  .guide ul{margin:2px 0 4px;padding-left:1.3em}
+  .guide li{margin:2px 0}
+  .guide .g-memo{font-size:12.5px;color:var(--sub);margin:4px 0 2px;padding-left:1em;text-indent:-1em}
   .pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--chip);color:var(--sub);margin-left:6px}
   .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .toolbar button{background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12.5px}
@@ -258,7 +265,7 @@
 </style>
 
 <div class="wrap">
-  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-13 02:20</span></h1>
+  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-13 02:26</span></h1>
   <div class="muted">曲線推進工法における FJリング（推進力伝達材）の圧縮応力・開口長の検証。
     Excel vol_1.9 の計算エンジンを忠実移植（呼び径2200の実例で数値一致を確認済み）。</div>
 
@@ -2353,23 +2360,31 @@ function render(secs){
 
   const exited=secs.filter(s=>s.exit).map(s=>s.k);
   const last=secs.length?secs[secs.length-1].k:1;
+  // 説明文は「何について」を見出しにして箇条書き（利用者の指示 2026-12-13）
+  $('footnote').className='guide';
   $('footnote').innerHTML =
-    (exited.length?`※ 区間 ${exited.join('・')} は途中で計算終了（曲線なし、または材料が最大圧縮に到達）。`:'')+
-    ` 検討の考え方（概要説明PDF）：完工時に <b>BC.${last}</b> に到達する管は第一〜第${'一二三四五六七八九十'[last-1]}曲線を<b>すべて通過</b>し、`+
-    `その中で最大の推力を受ける。この管で <b>BC点は許容応力と内側の開口長</b>、<b>EP点は外側の開口長</b> を確認する。`+
-    `各BC点の推進力を同じ値にしているのは簡略化で、正確には発進側の曲線ほど＋α、到達側ほど−α になる。`+
-    `<br>※ 外側の開口長は、継手の許容目地開き ${jn} ${outLim}mm で判定。曲線の行はその曲線の外側の開口、`+
-    '「└ 通過後の直線（静止位置）」の行と第1直線の行は、その位置で止まる管の開口。'+
-    '目地1か所ずつの判定は下の「1本ごとの FJリング割付」。'+
-    '<br>※ 最後の列は、直線部が<b>開口長</b>、曲線部が<b>開口差</b>（＝外側の開口長−内側の開口長。'+
-    'エンジン内部の sd0）。〈範囲外〉〈破壊〉は材料の適応限界超過を示す。'+
+    (exited.length?`<div class="g-memo">⚠ 区間 ${exited.join('・')} は途中で計算を終えています（曲線がない、または材料が最大までつぶれた）。</div>`:'')+
+    `<div class="g-h">どの管で、何を確かめているか</div><ul>`+
+    `<li><b>確かめる管</b>：完成時に BC.${last} まで進む管。発進側から${last>1?`第一〜第${'一二三四五六七八九十'[last-1]}曲線を<b>すべて通り</b>`:'第一曲線を通り'}、いちばん大きな推進力を受ける。</li>`+
+    `<li><b>BC点</b>：最大応力度（許容以下か）と、内側の開口長（つぶれすぎていないか）。</li>`+
+    `<li><b>EP点</b>：外側の開口長（継手の許容目地開き ${jn} ${outLim}mm 以下か）。</li></ul>`+
+    `<div class="g-memo">※ 各BC点の推進力は同じ値にしています（簡略化）。実際は発進側の曲線ほど大きく、到達側ほど小さくなります。</div>`+
+    `<div class="g-h">表の行の見かた</div><ul>`+
+    `<li><b>第k曲線の行</b>：その曲線を通っているときの値。外側の開口長は、その曲線の外側の開口。</li>`+
+    `<li><b>第1直線の行・「└ 通過後の直線（静止位置）」の行</b>：その位置で止まっている管の開口。</li>`+
     (cuPerCurve
-      ? '<br>※ 「└ 通過：第j曲線」は、その区間に静止する管が<b>そこへ至るまでに通ってくる</b>曲線での値。'+
-        '推進管は発進立坑側の曲線を必ず全部通過するので、区間の構成はこれら全部を満たす必要がある。'+
-        '<br>※ 「└ 通過後の直線（静止位置）」は、その曲線を通り終えて先の直線で止まった管の開口長。'+
-        '曲線でつぶれた分を引き継いだ状態なので、上の「第k直線」（曲線に入る手前の直線）とは別の値。'
-      : '<br>※ 全区間に同じ構成を貼る前提の照査。曲線ごとに貼り分けるなら「曲線ごとに構成を変える」をON。')+
-    (secs.some(s=>s.pr)?`<br>※ 開口長・外側/内側の開口長には、各区間のパルリング残り厚み（厚み−つぶれ代）を加算している。`:'');
+      ? `<li><b>「└ 通過：第j曲線」の行</b>：その区間に止まる管が、<b>そこへ来るまでに通る</b>曲線での値。管は発進側の曲線を必ず全部通るので、区間の構成はこれら全部を満たす必要があります。</li>`+
+        `<li><b>「└ 通過後の直線（静止位置）」と「第k直線」の違い</b>：前者は曲線でつぶれた分を引き継いだ後の直線、後者は曲線に入る手前の直線。別の値になります。</li>`
+      : '')+
+    `</ul><div class="g-h">最後の列（開口長・開口差）</div><ul>`+
+    `<li><b>直線の行</b>：開口長。</li>`+
+    `<li><b>曲線の行</b>：開口差＝外側の開口長−内側の開口長。</li>`+
+    `<li><b>〈範囲外〉〈破壊〉</b>：材料が使える範囲を超えたことを示します。</li></ul>`+
+    `<div class="g-h">この表の前提</div><ul>`+
+    (cuPerCurve?`<li>曲線ごとに FJリングの構成を貼り分けています。</li>`
+               :`<li>全区間に同じ構成を貼る前提です。曲線ごとに貼り分けるなら「曲線ごとに構成を変える」をONにします。</li>`)+
+    (secs.some(s=>s.pr)?`<li>開口長には、パルリングの残り厚み（厚み−つぶれ代）を足しています。</li>`:'')+
+    `<li>目地1か所ずつの判定は、下の「1本ごとの FJリング割付」で見ます。</li></ul>`;
 
   // グラフ（PDFと同じく BC点ごとに「変形量」と「応力分布」を左右に並べる）＋計算経過表
   const ca=$('chartarea'); ca.innerHTML='';
@@ -2392,17 +2407,25 @@ function render(secs){
     ca.appendChild(box);
   });
   if(secs.some(s=>s.prof&&s.prof.length)){
-    const lg=document.createElement('div'); lg.className='note';
-    lg.innerHTML='※ 左の図は目地を真横から見た断面（横軸＝FJリングの算定位置。曲線の内側→外側）。'+
-      '<b>前の管</b>（下）の端面にFJリングが付き、<b>後ろの管</b>（上）の端面（<span style="color:#d62728;font-weight:600">赤線＝曲線部</span>、'+
-      '<span style="color:#1f6feb;font-weight:600">青線＝直線部</span>）が押し込んでくる。'+
-      '<b>黒い点線がFJリングの形</b>（全周の層は側方面まで、上下のみの層は中央の上下面(90°)ゾーンだけ厚くなる）。'+
-      '<b>色の四角がFJリング1枚ずつ</b>（色は配置図と同じ材種の色、左端の数字は管端面側から何枚目か）。管の壁は斜線。'+
-      '縦軸の目盛りは厚みの面からの深さ(mm)で、FJリングの層の境目に細線を引いている（例：1cmのFJリング2枚なら 10mm・20mm が1枚目・2枚目の境）。'+
-      '上下の端面どうしの距離が<b>開口</b>で、内側の端が内側の開口、外側の端が外側の開口。'+
-      '図中の数値は結果表と同じ値（管の外径位置へ換算・パルリング残り厚み込み）なので、図の寸法と少し違うことがある。'+
-      '<br>※ 右の図は各分割の最大圧縮応力度。<span style="color:#2e9d5b;font-weight:600">緑＝曲線部で発生する応力</span>、'+
-      '<span style="color:#7b5cc4;font-weight:600">紫＝直線部で発生する応力</span>、橙の破線が許容 '+stressAllow()+'N/mm²。';
+    const lg=document.createElement('div'); lg.className='guide';   // 説明は見出し＋箇条書き（2026-12-13）
+    const AL=stressAllow();
+    lg.innerHTML=
+      '<div class="g-h">左の図：目地の開き方（変形量）</div><ul>'+
+      '<li><b>見ている向き</b>：目地を真横から見た断面。横軸は FJリングの位置で、<b>左が曲線の内側、右が外側</b>。</li>'+
+      '<li><b>下の管（前の管）</b>：端面に FJリングを貼った管。</li>'+
+      '<li><b>上の管（後ろの管）</b>：FJリングを押し込む管。端面の線の色は <span style="color:#d62728;font-weight:700">赤＝曲線部</span>、<span style="color:#1f6feb;font-weight:700">青＝直線部</span>。</li>'+
+      '<li><b>色の四角</b>：FJリング1枚ずつ。色は配置図と同じ材種の色、左端の数字は管の端面から何枚目か。</li>'+
+      '<li><b>黒い点線</b>：FJリングの形。全周の層は側方面まで続き、上下のみの層は上下面（90°）の範囲だけ厚くなる。</li>'+
+      '<li><b>縦軸</b>：端面からの深さ（mm）。層の境目に細線（例：10mm のFJリング2枚なら 10mm と 20mm）。管の壁は斜線。</li>'+
+      '<li><b>開口</b>：上下の端面のすき間。左端が内側の開口、右端が外側の開口。</li></ul>'+
+      '<div class="g-memo">※ 図の中の開口の数値は、結果表と同じ値です（管の外径の位置に直し、パルリングの残り厚みを足した値）。そのため図の寸法とは少し違うことがあります。</div>'+
+      '<div class="g-h">右の図：応力分布</div><ul>'+
+      '<li><b>見るもの</b>：FJリングの各位置にかかる圧縮応力度（N/mm²）。<b>下へ行くほど大きい</b>。</li>'+
+      '<li><span style="color:#2e9d5b;font-weight:700">緑の面（赤い縁）</span>：曲線部で発生する応力。<span style="color:#7b5cc4;font-weight:700">紫</span>：直線部で発生する応力。</li>'+
+      '<li><b style="color:#b26a00">橙の破線</b>：許容応力度 '+AL+'N/mm²。これより下まで出ていれば NG。</li>'+
+      '<li><b>左下の「最大」</b>：結果表の「最大応力度」と同じ値。</li></ul>'+
+      '<div class="g-memo">※ 階段状なのは、FJリングを幅方向に分けて、分けた所ごとに計算しているためです。大きく段が変わる所は、上下のみの層が始まる位置（層の数が変わる所）です。</div>'+
+      '<div class="g-memo">※ 曲線部で外側の応力が 0 になるのは、外側の目地が開いて FJリングに当たっていないためです。</div>';
     ca.appendChild(lg);
     ca.appendChild(calcTableEl(secs));
   }
@@ -5079,7 +5102,7 @@ function importMyCurve(d){
 const MY_HANDOFF_KEY = 'mycurve_jikuryoku_handoff_v1';
 const MY_RETURN_KEY  = 'mycurve_jikuryoku_return_v1';
 const MY_EMBED_FORMAT = 'JIKURYOKU_EMBED_v1';
-const APP_BUILD_TAG = 'vr015 2026-12-13 02:20';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
+const APP_BUILD_TAG = 'vr015 2026-12-13 02:26';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
 const MY_SOURCE = '軸力検証ソフト HTML版 ' + APP_BUILD_TAG;
 /* vr011: JSON を1つの形にそろえる（曲線プログラムでも軸力検証でも開ける）。
    共通の形＝曲線プログラムの現場JSON。軸力検証の入力・結果はその jikuryoku（JIKURYOKU_EMBED_v1）に入る。
