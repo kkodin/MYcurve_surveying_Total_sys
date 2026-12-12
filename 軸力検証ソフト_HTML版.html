@@ -1,6 +1,6 @@
 <!-- 軸力検証ソフト HTML版 — Excel vol_1.9 の計算エンジンを忠実移植 -->
 <meta charset="utf-8">
-<title>軸力検証ソフト（HTML版 vr015 2026-12-12 15:15）</title>
+<title>軸力検証ソフト（HTML版 vr015 2026-12-12 16:51）</title>
 <style>
   :root{
     --bg:#f4f6f8; --panel:#fff; --ink:#1a2733; --sub:#5b6b7a; --line:#d5dee6;
@@ -258,7 +258,7 @@
 </style>
 
 <div class="wrap">
-  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-12 15:15</span></h1>
+  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-12 16:51</span></h1>
   <div class="muted">曲線推進工法における FJリング（推進力伝達材）の圧縮応力・開口長の検証。
     Excel vol_1.9 の計算エンジンを忠実移植（呼び径2200の実例で数値一致を確認済み）。</div>
 
@@ -3146,15 +3146,15 @@ function matsOf(c){ return c.mc===c.ms ? [c.mc] : [c.mc,c.ms]; }
    曲線プログラムから開き直すと jikuryoku.input.plan から戻る。区間ごとの指定は目地の数（nJoints）が同じときだけ戻す。 */
 
 // vr014：幾何配置を先に作り、同じ管番号・目地位置で荷重照査する。
-let geometrySettings=null,geometryUI=null,geometryChecked=false,geometryInputDirty=false,geometryCheckSignature=null;
+let geometryQuiet=false,geometryProject=null,geometrySettings=null,geometryUI=null,geometryChecked=false,geometryInputDirty=false,geometryCheckSignature=null;
 function geometrySignature(){return JSON.stringify([readInput(),$('planJoint').value,$('planForce').value,openBasis(),geometryUI?.getSettings()]);}
-function initGeometryProject(d){
- geometryChecked=false;geometryInputDirty=false;
- geometrySettings=d.jikuryoku?.input?.plan?.geometry||PipeLayout.standard();
- const panel=$('geometryPanel');panel.style.display='';
+function initGeometryProject(d,override){
+ geometryChecked=false;geometryInputDirty=false;geometryProject=d;
+ geometrySettings=override||d.jikuryoku?.input?.plan?.geometry||PipeLayout.standard();
+ const panel=$('geometryPanel');panel.style.display='';panel.innerHTML='';
  geometryUI=PipeLayoutUI.mount(panel,d,geometrySettings,{
-  onDirty(){geometryChecked=false;geometryInputDirty=true;lastPlan=null;lastVerdict=null;clearGeometryResults();},
-  onApply(settings){geometrySettings=settings;geometryChecked=false;geometryInputDirty=false;lastPlan=null;lastVerdict=null;clearGeometryResults();scheduleSaveLast();},
+  onDirty(){if(geometryQuiet)return;geometryChecked=false;geometryInputDirty=true;lastPlan=null;lastVerdict=null;clearGeometryResults();},
+  onApply(settings){if(geometryQuiet){geometrySettings=settings;return;}geometrySettings=settings;geometryChecked=false;geometryInputDirty=false;lastPlan=null;lastVerdict=null;clearGeometryResults();scheduleSaveLast();},
   async onCheck(L){
    if(!myTrace||d.calcResult?.inputsChangedSince)throw Error('推進力が未計算、または入力変更後です。曲線プログラムで推進力を計算し、計算書を確認してから開き直してください。');
    if(L.pipes.some(p=>Math.abs(p.outer-L.pipes[0].outer)>1e-8||Math.abs(p.inner-L.pipes[0].inner)>1e-8||Math.abs(p.nominalLen-L.pipes[0].nominalLen)>1e-8))throw Error('管径または管長が区間で異なる管割は、図で確認したうえで個別照査が必要です。');
@@ -3166,6 +3166,32 @@ function initGeometryProject(d){
   }
  });
  if(new URLSearchParams(location.search).has('layout'))panel.scrollIntoView({block:'start'});
+}
+/* vr015.1: 説明書の決め方の割付（A＝2.0倍 上下2層・左右1層、B＝全周2層）を管割付図の組合せ・範囲へ入れる。
+   これまで管割付図は標準のパターン（B＝2.5倍 上下3層）と空の範囲のままで、説明書の組合せと合っていなかった。 */
+function ownerGeometrySettings(P){
+  const mat=+$('planOwnerMat').value||12, th=+$('planPulThick').value||10, cr=+$('planPulCrush').value||0;
+  const pats=[{name:'A',mc:mat,lc:2,ms:mat,ls:1},{name:'B',mc:mat,lc:2,ms:mat,ls:2}];
+  const js=[...P.joints].sort((x,y)=>x.a-y.a), ranges=[];
+  js.forEach(J=>{
+    const pat=(J.kind!=='none'&&J.cfg&&J.cfg.owner)||'PB';
+    const pul=pat==='PB'?true:!!(J.cfg&&J.cfg.pul);
+    const last=ranges[ranges.length-1];
+    if(last&&last.pattern===pat&&last.pul===pul&&last.to===J.a-1) last.to=J.a;
+    else ranges.push({from:J.a,to:J.a,pattern:pat,pul,thick:th,crush:cr});
+  });
+  // パルリングだけの目地は範囲に入れない（既定のパルリング1枚のまま。FJ の厚さで管の本数が変わっても範囲が外へはみ出さない）
+  return {version:1,patterns:pats,ranges:ranges.filter(r=>r.pattern!=='PB')};
+}
+// 計画の結果を管割付図へ静かに入れる（計画の表示は消さない）。組合せ・範囲が変わったら true
+function ownerToGeometry(P){
+  if(!P||P.policy!=='owner'||!geometryProject||!geometryUI) return false;
+  const ns=ownerGeometrySettings(P), cur=geometryUI.getSettings();
+  if(JSON.stringify({p:cur.patterns,r:cur.ranges})===JSON.stringify({p:ns.patterns,r:ns.ranges})) return false;
+  geometryQuiet=true;
+  try{ initGeometryProject(geometryProject,ns); } finally { geometryQuiet=false; }
+  geometryInputDirty=false; geometryChecked=false;
+  return true;
 }
 function clearGeometryResults(){
  for(const id of ['planwrap','planmap','planpat','planspan','planpipes','plancharts'])if($(id))$(id).innerHTML='';
@@ -3450,6 +3476,12 @@ async function runPlan(opt){
   renderPlan(lastPlan);
   renderPlanMap(lastPlan);
   if(opt.geometry){geometryChecked=true;}
+  // vr015.1: 説明書の決め方は、割付を管割付図の組合せ・範囲へ入れる。FJ の厚さで管の並びが変わるので、
+  // 並びが落ち着くまで（最大3回）計算し直す。
+  if(!opt.geometry && lastPlan.policy==='owner' && geometryUI && (opt.ownerPass||0)<3 && ownerToGeometry(lastPlan)){
+    return runPlan({...opt, ownerPass:(opt.ownerPass||0)+1});
+  }
+  if(!opt.geometry && lastPlan.policy==='owner' && geometryUI) $('planinfo').innerHTML += '<br>説明書の組合せ（A＝上下2層・左右1層、B＝全周2層）と範囲を下の管割付図に入れました。';
   scheduleSaveLast();
   return lastPlan;
 }
@@ -4960,7 +4992,7 @@ function importMyCurve(d){
 const MY_HANDOFF_KEY = 'mycurve_jikuryoku_handoff_v1';
 const MY_RETURN_KEY  = 'mycurve_jikuryoku_return_v1';
 const MY_EMBED_FORMAT = 'JIKURYOKU_EMBED_v1';
-const APP_BUILD_TAG = 'vr015 2026-12-12 15:15';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
+const APP_BUILD_TAG = 'vr015 2026-12-12 16:51';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
 const MY_SOURCE = '軸力検証ソフト HTML版 ' + APP_BUILD_TAG;
 /* vr011: JSON を1つの形にそろえる（曲線プログラムでも軸力検証でも開ける）。
    共通の形＝曲線プログラムの現場JSON。軸力検証の入力・結果はその jikuryoku（JIKURYOKU_EMBED_v1）に入る。
