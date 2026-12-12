@@ -194,8 +194,9 @@ function patternRanges(L){
  const out=[];
  [...L.joints].sort((a,b)=>a.no-b.no).forEach(j=>{const m=j.mat,key=m.pattern+'|'+m.pul,last=out[out.length-1];
   if(last&&last.key===key&&last.toJ===j.no-1){last.toJ=j.no;}else out.push({key,m,fromJ:j.no,toJ:j.no});});
- return out.map(r=>({...r,from:r.fromJ,to:Math.min(r.toJ+1,L.pipes.length),color:color(L,r.m),
-  text:(r.m.pattern==='PB'?(r.m.pul?'パルリングのみ':'伝達材なし'):'パターン'+r.m.pattern)+`（${r.fromJ}本～${Math.min(r.toJ+1,L.pipes.length)}本）`}));
+ // 伝達材は管の後ろ（発進側）に装着する。目地 n/n+1 は n 本目の後ろなので、範囲は管 fromJ〜toJ（利用者の指示 2026-12-13）
+ return out.map(r=>({...r,from:r.fromJ,to:r.toJ,color:color(L,r.m),
+  text:(r.m.pattern==='PB'?(r.m.pul?'パルリングのみ':'伝達材なし'):'パターン'+r.m.pattern)+`（${r.fromJ}本～${r.toJ}本）`}));
 }
 function dimsInner(L,scale){
  const sc=scale>0?scale:1,off=30/sc,row=26/sc,tk=5/sc,fs=12/sc;
