@@ -1,6 +1,6 @@
 <!-- 軸力検証ソフト HTML版 — Excel vol_1.9 の計算エンジンを忠実移植 -->
 <meta charset="utf-8">
-<title>軸力検証ソフト（HTML版 vr014 2026-11-23 14:52）</title>
+<title>軸力検証ソフト（HTML版 vr015 2026-12-12 15:15）</title>
 <style>
   :root{
     --bg:#f4f6f8; --panel:#fff; --ink:#1a2733; --sub:#5b6b7a; --line:#d5dee6;
@@ -258,7 +258,7 @@
 </style>
 
 <div class="wrap">
-  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr014 2026-11-23 14:52</span></h1>
+  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-12 15:15</span></h1>
   <div class="muted">曲線推進工法における FJリング（推進力伝達材）の圧縮応力・開口長の検証。
     Excel vol_1.9 の計算エンジンを忠実移植（呼び径2200の実例で数値一致を確認済み）。</div>
 
@@ -485,8 +485,16 @@
       <label>割付の方針<select id="planPolicy">
         <option value="min" selected>費用優先（目地ごとに FJ を最小）</option>
         <option value="group">まとめる（パターン・倍率の種類を減らす）</option>
-        <option value="adopt">採用した構成（上の照査の層構成）で割付</option></select></label>
+        <option value="adopt">採用した構成（上の照査の層構成）で割付</option>
+        <option value="owner">発注者説明書の決め方（1倍率・A 1.5組／B 2.0組）</option></select></label>
       <label>パターンの数（まとめる）<select id="planK"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select></label>
+      <!-- vr015: 発注者説明書（2026-12-11 発注者コメント反映版）の決め方。曲線を通る目地＋BC手前の境界目地に1つの倍率の FJ を貼り、
+           目地の最大推進力で A（全周1組＋上下のみ0.5組＝1.5組）と B（全周2組＝2.0組）に分ける -->
+      <span id="ownerCtrls" style="display:none;gap:8px;flex-wrap:wrap;align-items:center">
+        <label>説明書の倍率<select id="planOwnerMat"><option value="11">1.7倍</option><option value="12" selected>2.0倍</option><option value="13">2.5倍</option><option value="14">3.0倍</option><option value="15">3.5倍</option></select></label>
+        <label>B にする目地の推進力(kN)以上<input type="number" id="planOwnerB" value="975" min="0" step="5" style="width:80px"></label>
+        <label>BC 手前の境界目地<select id="planOwnerEdge"><option value="on" selected>含める（前の管が BC をまたぐ目地）</option><option value="off">含めない</option></select></label>
+      </span>
       <input type="hidden" id="planM" value="9">
     </div>
     <!-- 割付の内部で使う欄（上の欄と同じ値にそろえる：syncPlanFromTop） -->
@@ -3176,7 +3184,13 @@ function geometryTrace(){
  return tr;
 }
 
-const PLAN_FIELDS=['fjMode','planJoint','planForce','planMaxL','planPulThick','planPulCrush','planMats','planPolicy','planK','planM','planPulAll'];
+const PLAN_FIELDS=['fjMode','planJoint','planForce','planMaxL','planPulThick','planPulCrush','planMats','planPolicy','planK','planM','planPulAll','planOwnerMat','planOwnerB','planOwnerEdge'];
+// vr015: 方針に合わせて「まとめる」「説明書の決め方」の欄だけ出す
+function updatePolicyCtrls(){
+  const p=$('planPolicy').value;
+  const k=$('planK').closest('label'); if(k) k.style.display = p==='group' ? '' : 'none';
+  const o=$('ownerCtrls'); if(o) o.style.display = p==='owner' ? 'inline-flex' : 'none';
+}
 let planMapsN = null;   // 区間ごとの指定が作られたときの目地の数
 function collectPlanSettings(){
   const o={}; PLAN_FIELDS.forEach(id=>{ const el=$(id); if(el) o[id]=el.value; });
@@ -3199,6 +3213,7 @@ function applyPlanSettings(ps){
   if(ps.prices) planPrices = {...ps.prices};   // 単価は現場をまたいで使うので、記録に無ければ今の値を残す
   placePlanCtrls();   // vr012: 割付の条件の置き場所を戻す
   matsToBox();
+  updatePolicyCtrls();
   if(Array.isArray(ps.selfRanges)){ selfRanges=ps.selfRanges.map(r=>({...r})); renderSelfRows(); }
   setFjMode($('fjMode').value);
   return true;
@@ -3278,17 +3293,40 @@ async function runPlan(opt){
     const J=joints[ji];
     J.pulReq=planPulReq(J.i); J.prOn=opt.geometry&&J.geometryJoint?Math.max(0,J.geometryJoint.mat.thick-J.geometryJoint.mat.crush):prOn;
     const passed=curves.filter(c=>J.p>c.BC);
-    if(!passed.length){ J.kind='none';
+    // vr015: 説明書の決め方では、完了時に BC の手前にあっても切羽側の管が BC をまたぐ目地（境界目地）に FJ を貼る
+    //   （説明書 3 章「完了時に BC の約 0.10 m 手前にある境界目地 No.92/93 を含めます」）。力は押し終わりの値で照査する。
+    const edgeOf = (policy==='owner' && !passed.length && $('planOwnerEdge').value!=='off')
+      ? curves.find(c=>J.p<=c.BC && J.p>c.BC-pLen-1e-9) : null;
+    if(edgeOf && !opt.cfgOf){
+      J.kind='through'; J.edge=true; J.pulReq=planPulReq(J.i);
+      J.finalF = mode==='trans' ? trResist(tr, J.p, Xf) : trJack(tr, Xf);
+      J.govs=[{F:J.finalF, X:Xf, y:J.p}];
+    }
+    else if(!passed.length){ J.kind='none';
       if(opt.cfgOf){ const c=opt.cfgOf(J); J.pulOn = opt.geometry&&J.geometryJoint ? J.geometryJoint.mat.pul : c ? !!c.pul : $('planPulAll').value!=='off'; continue; }
       J.pulOn = (!forced && planPulForce.has(J.i)) ? planPulForce.get(J.i) : $('planPulAll').value!=='off'; continue; }   // 曲線に入らない → FJ なし
-    const m=passed.length, last=passed[m-1];
-    J.kind = J.p<last.EC ? 'in' : 'through';
-    J.govs=passed.map(c=>jointGov(tr, J.p, c, Xf, mode));
-    J.finalF = mode==='trans' ? trResist(tr, J.p, Xf) : trJack(tr, Xf);
+    const m = J.edge ? 1 : passed.length;
+    if(!J.edge){
+      const last=passed[m-1];
+      J.kind = J.p<last.EC ? 'in' : 'through';
+      J.govs=passed.map(c=>jointGov(tr, J.p, c, Xf, mode));
+      J.finalF = mode==='trans' ? trResist(tr, J.p, Xf) : trJack(tr, Xf);
+    }
     J.key=stressAtPosition(J.p)+'|'+J.govs.map(g=>Math.round(g.F)).join(',')+'|'+Math.round(J.finalF)+'|'+J.kind+'|'+m;
     const okPul=ci=> J.pulReq==null || cand[ci].pul===J.pulReq;
     const fk=planCfgForce.get(J.i), fci = fk ? cand.findIndex(c=>planCfgKey(c)===fk) : -1;
     J.forcedCi = fci>=0 ? fci : null;
+    if(policy==='owner'){
+      // vr015: 説明書の決め方。目地が曲線を通る間（境界目地は押し終わり）の最大推進力で A／B を決める。
+      //   A＝全周1組＋上下のみ0.5組（1.5組）、B＝全周2組（2.0組）。倍率は1つ（説明書は発泡2.0倍品）。
+      const mat=+$('planOwnerMat').value||12, thr=+$('planOwnerB').value||0;
+      const mx=Math.max(0, ...J.govs.map(g=>g?g.F:0));
+      const pul = J.pulReq!=null ? J.pulReq : true;   // 自動＝標準パルリングを貼る（曲線プログラムの標準1枚）
+      const c = mx>=thr ? {ls:2, lc:2, mc:mat, ms:mat, pul, sets:2.0, owner:'B'} : {ls:1, lc:2, mc:mat, ms:mat, pul, sets:1.5, owner:'A'};
+      J.ownerMax=mx; J.cfg=c; J.pass=[]; J.minCfg=c; J.minSets=c.sets; J.forcedCi=null;
+      if(ji%3===0) await tick(ji);
+      continue;
+    }
     if(policy==='adopt'){
       // vr012: 採用した構成（上の照査の層構成）をそのまま貼る。止まる区間 m の構成で、目地ごとの力で照査し直す
       const c = opt.cfgOf ? opt.cfgOf(J) : candA[Math.min(m,candA.length)-1];
@@ -3368,6 +3406,13 @@ async function runPlan(opt){
     if(J.kind==='none' || !J.cfg) return;
     J.res=planEval(J.cfg, base, J.p, J.govs, J.govs.length, J.finalF, J.kind==='in', J.cfg.pul?J.prOn:0, lim, true);
   });
+  if(policy==='owner'){
+    const ngJ=joints.filter(J=>J.res && !J.res.ok), ng=ngJ.length;
+    const why=planWhy(ngJ, lim);
+    groupNote = ng
+      ? `<span class="v-bad">説明書の決め方（A 1.5組／B 2.0組）では ${ng} か所の目地が照査の条件を満たしません（目地ごとの割付の表の赤字）。理由：${why.join('・')||'条件を満たさない'}</span>`
+      : `<span class="v-ok">説明書の決め方（A 1.5組／B 2.0組）で、FJ を貼る目地はすべて照査の条件を満たします。</span>`;
+  }
   if(policy==='adopt'){
     const ngJ=joints.filter(J=>J.res && !J.res.ok), ng=ngJ.length;
     const why=planWhy(ngJ, lim);
@@ -3409,6 +3454,43 @@ async function runPlan(opt){
   return lastPlan;
 }
 
+/* vr015: 発注者説明書（FJリング使用計画説明書 3章）と同じ形の数量表。
+   区分 A（1.5組）・B（2.0組）・FJなし、対象目地番号、完了時位置（発進坑口から）、箇所数、1箇所当たり、使用数量。
+   1組＝全周1層分（90°片4枚）。使用数量は区分ごとに切り上げ。 */
+function ownerSummaryHTML(P){
+  const L0=P.tr.launchX||0, k1=x=>fmt(x-L0,1);
+  const MS={11:'1.7倍',12:'2.0倍',13:'2.5倍',14:'3.0倍',15:'3.5倍'};
+  const mat=+$('planOwnerMat').value||12, thr=+$('planOwnerB').value||0;
+  const byCls={A:[],B:[],none:[]};
+  P.joints.forEach(J=>{ if(J.kind==='none') byCls.none.push(J); else if(J.cfg&&J.cfg.owner) byCls[J.cfg.owner].push(J); });
+  const rng=js=>{ if(!js.length) return ['—','—'];
+    const a=js[0], b=js[js.length-1], ps=js.map(J=>J.p);
+    return [`No.${a.a}/${a.b}〜No.${b.a}/${b.b}`, `${k1(Math.min(...ps))}〜${k1(Math.max(...ps))} m`]; };
+  const row=(lab, js, per)=>{ const [r,pos]=rng(js); const q=per?setCeil(per*js.length):0;
+    return {html:`<tr><td class="z">${lab}</td><td class="z">${r}</td><td>${pos}</td><td>${js.length}</td><td>${per?fmt(per,1)+'組':'—'}</td><td>${per?q+'組':'—'}</td></tr>`, q}; };
+  const rA=row(`A 1.5 set<br><span class="muted">全周1組＋上下のみ0.5組</span>`, byCls.A, 1.5),
+        rB=row(`B 2.0 set<br><span class="muted">全周2組</span>`, byCls.B, 2.0),
+        rN=row('FJなし', byCls.none, 0);
+  const nFJ=byCls.A.length+byCls.B.length, tot=rA.q+rB.q;
+  let h='<div style="margin:4px 0 6px;font-weight:600;color:var(--head)">説明書の形の数量（推進完了時の配置で目地番号を数える）</div>'+
+    '<table class="ptable"><thead><tr><th>区分</th><th>対象目地番号</th><th>完了時位置<br>発進坑口から</th><th>箇所数</th><th>1箇所当たり</th><th>使用数量</th></tr></thead><tbody>'+
+    rA.html+rB.html+rN.html+
+    `<tr><td class="z"><b>FJ使用合計</b></td><td class="z">曲線通過目地${P.joints.some(J=>J.edge)?'とBC境界目地':''}</td><td>—</td><td><b>${nFJ}</b></td><td>—</td><td><b>${tot}組</b></td></tr>`+
+    '</tbody></table>';
+  // 注記：組の数え方・境界目地・B の境
+  const notes=[];
+  notes.push(`1組は全周1層分（${MS[mat]}品・製品厚10 mm）。必要数量は ${byCls.A.length}×1.5＋${byCls.B.length}×2.0＝${fmt(byCls.A.length*1.5+byCls.B.length*2,1)}組（区分ごとに切り上げて ${tot}組）。90°片に換算すると ${tot*4}片。`);
+  const edge=P.joints.filter(J=>J.edge);
+  edge.forEach(J=>{ const c=P.curves.find(c=>J.p<=c.BC)||P.curves[0]; notes.push(`No.${J.a}/${J.b} は完了時に BC の手前 ${fmt(c.BC-J.p,2)} m にあり、切羽側の管（No.${J.a}）が BC をまたぐ境界目地として含め、押し終わりの推進力 ${fmt(J.ownerMax,1)} kN で照査しました。`); });
+  const near=byCls.B.filter(J=>J.ownerMax<1000).sort((a,b)=>a.ownerMax-b.ownerMax);
+  if(near.length) notes.push(`${near.map(J=>`No.${J.a}/${J.b}`).join('・')} は作用推進力の計算上の最大が ${near.map(J=>fmt(J.ownerMax,1)+' kN').join('・')} です。1,000 kN に近い境界の目地として B に含めます（B にする境：${fmt(thr,0)} kN 以上）。`);
+  else notes.push(`B にする境：目地の最大推進力 ${fmt(thr,0)} kN 以上。`);
+  const lastA=byCls.A.reduce((w,J)=>(!w||J.ownerMax>w.ownerMax)?J:w,null);
+  if(lastA) notes.push(`A の最大は No.${lastA.a}/${lastA.b} の ${fmt(lastA.ownerMax,1)} kN。`);
+  const ng=P.joints.filter(J=>J.kind!=='none'&&J.res&&!J.res.ok).length;
+  notes.push(ng ? `<span class="v-bad">照査で条件を満たさない目地が ${ng} か所あります（下の表の赤字）。</span>` : '<span class="v-ok">FJ を貼る目地はすべて照査（最大応力度・内側の開口・外側の開口）の条件を満たします。</span>');
+  return h+'<ul class="muted" style="margin:6px 0 12px 18px;padding:0">'+notes.map(t=>`<li>${t}</li>`).join('')+'</ul>';
+}
 function renderPlan(P){
   const {joints, curves, Xf, lim, mode, worst, tr}=P;
   const f1=x=>fmt(x,1), f0=x=>fmt(x,0);
@@ -3431,7 +3513,7 @@ function renderPlan(P){
   // 2) 割付（同じ構成が続く目地をまとめる）
   const groups=[];
   joints.forEach(J=>{
-    const key=J.kind==='none'?('none'+(J.pulOn?1:0)):planCfgKey(J.cfg)+'|'+J.kind;
+    const key=J.kind==='none'?('none'+(J.pulOn?1:0)):planCfgKey(J.cfg)+'|'+J.kind+(J.edge?'|edge':'');   // vr015: 境界目地は分ける
     const g=groups[groups.length-1];
     if(g && g.key===key) g.js.push(J); else groups.push({key, js:[J]});
   });
@@ -3457,7 +3539,7 @@ function renderPlan(P){
     const c=A.cfg, rs=g.js.map(J=>J.res);
     const sig=Math.max(...rs.map(r=>r.sig)), inn=Math.min(...rs.map(r=>r.inner)), out=Math.max(...rs.map(r=>r.outer)), fin=Math.max(...rs.map(r=>r.final));
     nJ+=n; nFull+=c.ls*n; nTop+=(c.lc-c.ls)*n; if(!c.pul) nPulOff+=n;
-    h+=`<tr><td class="z">${range}</td><td class="z">${kindLab[A.kind]}</td><td>${f0(gmax.f)}<br><span class="muted">先端 ${k1(gX.X)}m</span></td>`+
+    h+=`<tr><td class="z">${range}</td><td class="z">${A.edge?'BC 手前の<br>境界目地':kindLab[A.kind]}</td><td>${f0(gmax.f)}<br><span class="muted">${A.edge?'押し終わり':'先端 '+k1(gX.X)+'m'}</span></td>`+
        `<td class="z ${c.pul?'':'v-warn'}">${c.pul?'あり':'外す'}</td><td class="z">${planCfgHTML(c)}<br><span class="muted">${fmt(c.sets,1)} set</span></td>`+
        `<td class="${rs.every(r=>r.sig<=(r.allow||stressAllow()))?'v-ok':'v-bad'}">${fmt(sig,1)}<br><span class="muted">許容 ${[...new Set(rs.map(r=>r.allow||stressAllow()))].join('／')}</span></td><td class="${inn>=5?'v-ok':'v-bad'}">${fmt(inn,1)}</td>`+
        `<td class="${Math.max(out,fin)<=lim.allow?'v-ok':'v-bad'}">${fmt(Math.max(out,fin),1)}</td></tr>`;
@@ -3477,6 +3559,7 @@ function renderPlan(P){
     (worst?`<tr><td class="z">比較：曲線を通る目地すべてに一番厳しい構成（${planCfgLabel(worst)}）を貼った場合</td><td>${fmt(wSets,0)} set → <b class="v-ok">${fmt(wSets-sumSets,0)} set 少ない</b></td></tr>`:'')+
     (nFail?`<tr><td class="z v-bad">構成が見つからない目地</td><td class="v-bad">${nFail} か所</td></tr>`:'')+
     `</tbody></table>`;
+  if(P.policy==='owner') h=ownerSummaryHTML(P)+h;   // vr015: 説明書の形の数量表を先頭に
   $('planwrap').innerHTML=h;
   $('planinfo').innerHTML=`継手 ${$('planJoint').value}（許容目地開き ${lim.allow}mm）／目地にかかる力：${mode==='trans'?'後ろの管の摩擦分を引いた力':'ジャッキの力そのまま'}／`+
     `パルリング ${$('planPulThick').value}mm・つぶれ代 ${$('planPulCrush').value}mm（残り ${fmt(Math.max(0,(+$('planPulThick').value||0)-(+$('planPulCrush').value||0)),1)}mm を開口に加算）／`+
@@ -3810,7 +3893,9 @@ function spanTableHTML(P, spans, edit){
 }
 function planCondLine(P){
   if(P.geometry)return `管割付図の指定で照査／管 ${P.tr.pipes.length}本・目地 ${P.joints.length}か所／継手 ${P.joint}／パルリングの厚さ・つぶれ代は目地範囲ごとの指定値／推進力は曲線プログラムの計算値（最大 ${fmt(P.tr.F_total,1)}kN）。配置図は無圧縮の材料厚、表の開口は荷重下の値です。`;
-  const pol = P.policy==='group' ? `まとめる（パターン ${P.K} 個・倍率 ${P.M>=9?'制限なし':P.M+'種類'}まで）` : '費用優先（目地ごとに最小）';
+  const pol = P.policy==='group' ? `まとめる（パターン ${P.K} 個・倍率 ${P.M>=9?'制限なし':P.M+'種類'}まで）`
+    : P.policy==='owner' ? `発注者説明書の決め方（${({11:'1.7倍',12:'2.0倍',13:'2.5倍',14:'3.0倍',15:'3.5倍'})[+$('planOwnerMat').value]||''}品・A 1.5組／B 2.0組・B は ${fmt(+$('planOwnerB').value||0,0)}kN 以上）`
+    : P.policy==='adopt' ? '採用した構成で割付' : '費用優先（目地ごとに最小）';
   return `呼び径 ${P.dia}・管長 ${fmt(P.leng,2)}m・管 ${P.tr.pipes.length} 本・目地 ${P.joints.length} か所／継手 ${P.joint}（許容目地開き ${P.lim.allow}mm）／`+
     `パルリング ${P.pulThick}mm・つぶれ代 ${P.pulCrush}mm／目地にかかる力：${P.mode==='trans'?'後ろの管の摩擦分を引いた力':'ジャッキの力'}（最大 ${fmt(P.tr.F_total,1)}kN）／割付の方針：${pol}`;
 }
@@ -3890,11 +3975,78 @@ function pipeCountHTML(P){
   </tbody></table>`+
   (c.n!==c.n0?`<div class="note"><span class="v-warn">本数が 曲線プログラムの並びと違います。</span>割付は 曲線プログラムの並び（${c.n0}本）で求めているので、発進側の目地の位置が少しずれます（発進側は曲線を通らない目地なので、貼る物は変わりません）。</div>`:'');
 }
+/* vr015: 説明書 3章の「曲線平面図 推進完了時」と「境界の拡大」。1ブロック＝推進管1本、色は各管の後端目地の区分
+   （A＝薄い灰・B＝濃い灰・FJなし＝斜線）。管幅は見やすいように強調する。 */
+function ownerMapSVG(P){
+  const g=planGeom(P), tr=P.tr, L0=tr.launchX||0;
+  const js=[...P.joints].sort((a,b)=>a.a-b.a);          // 切羽側の目地から
+  const byA=new Map(js.map(J=>[J.a,J]));
+  const N=js.length+1, len=+P.leng||1.2;
+  const cls=J=>!J||J.kind==='none'?'N':(J.cfg&&J.cfg.owner)||'A';
+  const pipes=[];
+  for(let k=1;k<=N;k++){
+    const front = k===1 ? P.Xf : byA.get(k-1).p;
+    const back = byA.has(k) ? byA.get(k).p : front-len;
+    pipes.push({k, front, back, c:cls(byA.get(k))});
+  }
+  // 中心線の点
+  const s0=Math.min(...pipes.map(p=>p.back)), s1=P.Xf;
+  const pts=[]; for(let s=s0; s<=s1+1e-9; s+=Math.max(0.2,(s1-s0)/400)) pts.push(g(s)); pts.push(g(s1));
+  const minX=Math.min(...pts.map(p=>p.X)), maxX=Math.max(...pts.map(p=>p.X)), minY=Math.min(...pts.map(p=>p.Y)), maxY=Math.max(...pts.map(p=>p.Y));
+  const W=1000, pad=70, k=(W-pad*2)/Math.max(1e-6,maxX-minX), H=Math.max(280,(maxY-minY)*k+pad*2+24);
+  const X=p=>pad+(p.X-minX)*k, Y=p=>pad+24+(p.Y-minY)*k;
+  const hw=Math.max(5, (tr._layout?tr._layout.pipes[0].outer:0.96)*k*1.6)/2;   // 管幅は強調
+  const COL={A:'#d4d4d4',B:'#4b4b4b',N:'url(#ownHatch)'};
+  let h=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#fff;font-family:Meiryo,'Yu Gothic',sans-serif">`+
+    `<defs><pattern id="ownHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#9a9a9a" stroke-width="1.2"/></pattern></defs>`+
+    `<text x="14" y="24" font-size="16" font-weight="bold" fill="#1f2937">曲線平面図　推進完了時</text>`;
+  const quad=(a,b)=>{ const pa=g(a), pb=g(b); const n=p=>({x:-Math.sin(p.th), y:Math.cos(p.th)});
+    const na=n(pa), nb=n(pb);
+    return [[X(pa)+na.x*hw,Y(pa)+na.y*hw],[X(pb)+nb.x*hw,Y(pb)+nb.y*hw],[X(pb)-nb.x*hw,Y(pb)-nb.y*hw],[X(pa)-na.x*hw,Y(pa)-na.y*hw]].map(q=>q.map(v=>v.toFixed(1)).join(',')).join(' '); };
+  pipes.forEach(p=>{
+    // 曲線の中の管は2つに割って曲がりを出す
+    const m=(p.front+p.back)/2;
+    h+=`<polygon points="${quad(p.back,m)} " fill="${COL[p.c]}" stroke="none"/><polygon points="${quad(m,p.front)}" fill="${COL[p.c]}" stroke="none"/>`;
+    h+=`<polygon points="${quad(p.back,p.front)}" fill="none" stroke="#555" stroke-width="0.6"/>`;
+  });
+  // 管番号（1・10本ごと）は曲線の内側（左側）に
+  pipes.filter(p=>p.k===1||p.k%10===0).forEach(p=>{ const q=g((p.front+p.back)/2), nx=-Math.sin(q.th), ny=Math.cos(q.th);
+    h+=`<text x="${(X(q)-nx*(hw+12)).toFixed(1)}" y="${(Y(q)-ny*(hw+12)+4).toFixed(1)}" font-size="11" text-anchor="middle" fill="#333">${p.k}</text>`; });
+  // 点（発進坑口・BC・SP・EC・到達坑口）
+  const mk=(s,lab,side)=>{ const q=g(s), nx=-Math.sin(q.th), ny=Math.cos(q.th), d=(hw+26)*side;
+    const x2=X(q)+nx*d, y2=Y(q)+ny*d;
+    return `<line x1="${X(q).toFixed(1)}" y1="${Y(q).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#333" stroke-width="0.8"/>`+
+      `<text x="${x2.toFixed(1)}" y="${(y2+(side>0?13:-4)).toFixed(1)}" font-size="12" text-anchor="middle" font-weight="bold" fill="#111">${lab}</text>`; };
+  h+=mk(L0,'発進坑口',-1);
+  P.curves.forEach(c=>{ const n=P.curves.length>1?c.k:''; h+=mk(c.BC,`BC${n} ${fmt(c.BC-L0,2)} m`,1); if(c.SP!=null) h+=mk(c.SP,`SP${n} ${fmt(c.SP-L0,2)} m`,1); h+=mk(c.EC,`EC${n} ${fmt(c.EC-L0,2)} m`,-1); });
+  h+=mk(tr.groundEnd,`到達坑口 ${fmt(tr.groundEnd-L0,2)} m`,-1);
+  const c0=P.curves[0]; if(c0&&c0.R) h+=`<text x="${W/2}" y="44" font-size="12" text-anchor="middle" fill="#333">${(P.align&&P.align.curves&&P.align.curves[0]&&P.align.curves[0].dir==='L')?'左':'右'}曲線 R＝${fmt(c0.R,0)} m　推進方向 →</text>`;
+  h+='</svg>';
+  // 境界の拡大（A/B の境と FJ/FJなし の境）
+  const strip=(ks, title)=>{
+    const bw=58, bh=26; let x=10, t=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ks.length*bw+20} 70" width="${Math.min(100,(ks.length*bw+20)/9.6)}%" style="font-family:Meiryo,'Yu Gothic',sans-serif"><defs><pattern id="ownHatch2" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#9a9a9a" stroke-width="1.2"/></pattern></defs>`;
+    ks.forEach(kk=>{ const p=pipes[kk-1]; if(!p) return; const fill=p.c==='N'?'url(#ownHatch2)':COL[p.c];
+      t+=`<rect x="${x}" y="6" width="${bw}" height="${bh}" fill="${fill}" stroke="#555"/><text x="${x+bw/2}" y="24" font-size="12" text-anchor="middle" fill="${p.c==='B'?'#fff':'#222'}">${kk}</text>`; x+=bw; });
+    // 区分が変わる目地に名前
+    for(let i=1;i<ks.length;i++){ const a=pipes[ks[i-1]-1], b=pipes[ks[i]-1]; if(a&&b&&a.c!==b.c){ const xx=10+i*bw; const lo=Math.min(a.k,b.k);
+      t+=`<line x1="${xx}" y1="32" x2="${xx}" y2="44" stroke="#333"/><text x="${xx}" y="58" font-size="11" text-anchor="middle">No.${lo}/${lo+1}</text>`; } }
+    return `<div style="margin:2px 0 8px"><div class="muted" style="font-size:12px">${title}</div>${t}</svg></div>`;
+  };
+  const firstB=pipes.find(p=>p.c==='B'), firstN=pipes.find(p=>p.c==='N');
+  const around=(k0)=>{ const a=[]; for(let kk=k0+4; kk>=k0-3; kk--) if(kk>=1&&kk<=N) a.push(kk); return a; };
+  let z='<div style="font-weight:600;margin:8px 0 2px;color:var(--head)">境界の拡大　ブロック内の数字は管番号（左が発進側）</div><div style="display:flex;flex-wrap:wrap;gap:16px">';
+  if(firstN) z+=strip(around(firstN.k-1),'FJ／FJなし の境');
+  if(firstB) z+=strip(around(firstB.k),'A／B の境');
+  z+='</div><div class="muted" style="font-size:12px;margin-bottom:10px"><span style="display:inline-block;width:18px;height:10px;background:#fff;border:1px solid #555;background-image:repeating-linear-gradient(45deg,#9a9a9a 0 1px,#fff 1px 5px)"></span> FJなし　'+
+    '<span style="display:inline-block;width:18px;height:10px;background:#4b4b4b;border:1px solid #555"></span> B 全周20 mm（2.0組）　'+
+    '<span style="display:inline-block;width:18px;height:10px;background:#d4d4d4;border:1px solid #555"></span> A 上下20 mm・左右10 mm（1.5組）　1ブロック＝推進管1本。色は各管の後端目地の区分。管幅は強調して表示。</div>';
+  return '<div style="padding:8px 10px">'+h+z+'</div>';
+}
 function renderPlanMap(P){
   const pats=planPatterns(P), spans=planSpans(P,pats);
   P.pats=pats; P.spans=spans;
   $('planmapbox').style.display='';
-  $('planmap').innerHTML=P.tr._layout?'<p class="note">荷重下の照査結果。上の拡大可能な管割付図が配置検討図です。下の目地開きは荷重下の値です。</p>'+PipeLayout.svg(P.tr._layout):planMapSVG(P,pats,spans);
+  $('planmap').innerHTML=(P.policy==='owner'?ownerMapSVG(P):'')+(P.tr._layout?'<p class="note">荷重下の照査結果。上の拡大可能な管割付図が配置検討図です。下の目地開きは荷重下の値です。</p>'+PipeLayout.svg(P.tr._layout):planMapSVG(P,pats,spans));
   $('planpat').innerHTML=patTableHTML(P,pats);
   renderFjQty(P);
   $('planpatviz').innerHTML=patVizHTML(P,pats);
@@ -3905,7 +4057,7 @@ function renderPlanMap(P){
   if(P.geometry)$('planinfo').textContent=planCondLine(P);
   if(P.diaNote) $('planinfo').innerHTML += '<br>'+P.diaNote;
   if(P.mapNote) $('planinfo').innerHTML += '<br>'+P.mapNote;
-  if(P.policy==='adopt' && P.groupNote) $('planinfo').innerHTML += '<br>'+P.groupNote;
+  if((P.policy==='adopt'||P.policy==='owner') && P.groupNote) $('planinfo').innerHTML += '<br>'+P.groupNote;
   if(P.policy==='group'){
     const tot=pats.list.reduce((a,p)=>a+setCeil(p.sets*p.n),0), mt=P.minTotal, d=tot-mt;
     $('planinfo').innerHTML += P.groupNote ? '<br>'+P.groupNote :
@@ -4231,14 +4383,17 @@ function openPrintDialog(){
 // 割付の条件（画面の欄の値）を表にする。印刷の「1本ごとの FJリング割付」のページの頭に付ける
 const PLAN_LABELS={fjMode:'検討の仕方', planJoint:'継手（カラー）', planForce:'目地にかかる力', planMaxL:'最大層数', planPulThick:'パルリング 厚み(mm)',
   planPulCrush:'パルリング つぶれ代(mm)', planMats:'使う倍率', planPolicy:'割付の方針', planK:'パターンの数（まとめる）',
-  planM:'倍率の種類（まとめる）', planPulAll:'パルリング（全体）'};
+  planM:'倍率の種類（まとめる）', planPulAll:'パルリング（全体）',
+  planOwnerMat:'説明書の倍率', planOwnerB:'B にする推進力(kN)以上', planOwnerEdge:'BC 手前の境界目地'};
+const PLAN_OWNER_IDS=['planOwnerMat','planOwnerB','planOwnerEdge'];
 function planCondTableHTML(){
   const MSN={10:'パル',11:'1.7倍',12:'2.0倍',13:'2.5倍',14:'3.0倍',15:'3.5倍'};
   const val=id=>{ const el=$(id); if(!el) return '';
     if(id==='planMats') return String(el.value).split(',').map(x=>MSN[x]||x).join('・');
     if(id==='fjMode') return el.value==='prop' ? '逆算（条件を渡して最適化）' : '自分で検討（一つひとつ）';
     return el.tagName==='SELECT' ? (el.selectedOptions[0]?el.selectedOptions[0].text:'') : el.value; };
-  const ids=PLAN_FIELDS.filter(id=> id!=='planM' && ($('planPolicy').value==='group' || id!=='planK'));
+  const ids=PLAN_FIELDS.filter(id=> id!=='planM' && ($('planPolicy').value==='group' || id!=='planK')
+    && ($('planPolicy').value==='owner' || !PLAN_OWNER_IDS.includes(id)));
   let h='<table class="ptable pp-t pp-cond-t"><tbody>';
   for(let i=0;i<ids.length;i+=2){
     h+='<tr>'+[ids[i],ids[i+1]].map(id=> id ? `<th>${PLAN_LABELS[id]}</th><td class="z">${val(id)}</td>` : '<th></th><td></td>').join('')+'</tr>';
@@ -4805,7 +4960,7 @@ function importMyCurve(d){
 const MY_HANDOFF_KEY = 'mycurve_jikuryoku_handoff_v1';
 const MY_RETURN_KEY  = 'mycurve_jikuryoku_return_v1';
 const MY_EMBED_FORMAT = 'JIKURYOKU_EMBED_v1';
-const APP_BUILD_TAG = 'vr014 2026-11-23 14:52';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
+const APP_BUILD_TAG = 'vr015 2026-12-12 15:15';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
 const MY_SOURCE = '軸力検証ソフト HTML版 ' + APP_BUILD_TAG;
 /* vr011: JSON を1つの形にそろえる（曲線プログラムでも軸力検証でも開ける）。
    共通の形＝曲線プログラムの現場JSON。軸力検証の入力・結果はその jikuryoku（JIKURYOKU_EMBED_v1）に入る。
@@ -5102,6 +5257,7 @@ fillSelects();
 renderLayers();
 updateDrcNote();
 renderCuScope();
+$('planPolicy').addEventListener('change', updatePolicyCtrls); updatePolicyCtrls();   // vr015
 $('cuPerCurve').onchange=e=>setCuPerCurve(e.target.checked);
 $('cuMode').onchange=setCuMode;
 $('pulUse').onchange=()=>{ recalcZones(); compute(); };
