@@ -10,6 +10,13 @@ function offset(sh,side){
  if(type==='circle')return +sh[side+'CircleOff']||0;
  return (+sh[side+'L']||0)/2+(side==='launch'?(+sh.launchOffset||0):0);
 }
+// vr015.2: 発進立坑内の人孔（円形立坑で人孔径の指定があるとき）。到達と同じく、管外面の左右が人孔内面に届く位置
+// （BP から a＝√(R²−r²)）で管が終わる。人孔が無ければ 0（BP まで）。曲線総合プログラム 049.1 の詳細図と同じ値。
+function launchEnd(sh,D){
+ if(sh.launchMode==='direct'||sh.launchType!=='circle')return 0;
+ const R=(+sh.launchMhSize||0)/2,r=D/2;
+ return R>r?Math.sqrt(R*R-r*r):0;
+}
 function arrival(sh,D,total){
  const mode=sh.arrivalStopMode||'inner', off=offset(sh,'arrival');
  if(!Number.isFinite(D)||D<=0)throw Error('推進管の外径を確認してください。');
@@ -81,36 +88,36 @@ function specAt(d,rt,s){
 function signature(d){
  const rt=route(d),sh=d.shaft||{},a=arrival(sh,specAt(d,rt,rt.total).outer,rt.total);
  const round=v=>Math.round(v*1e8)/1e8;
- return JSON.stringify({pipe:d.pipe?.specSignature||null,route:rt.segs.map(g=>{const p=specAt(d,rt,g.s+g.L/2);return [g.s,g.L,g.k,p.outer,p.inner,p.nominalLen||p.len,p.category,p.jointType].map(x=>typeof x==='number'?round(x):x);}),launch:round(offset(sh,'launch')),arrival:[a.mode,...[a.tip,a.push,a.R,a.off].map(round)]});
+ return JSON.stringify({pipe:d.pipe?.specSignature||null,route:rt.segs.map(g=>{const p=specAt(d,rt,g.s+g.L/2);return [g.s,g.L,g.k,p.outer,p.inner,p.nominalLen||p.len,p.category,p.jointType].map(x=>typeof x==='number'?round(x):x);}),launch:round(offset(sh,'launch')),launchEnd:round(launchEnd(sh,specAt(d,rt,0).outer)),arrival:[a.mode,...[a.tip,a.push,a.R,a.off].map(round)]});
 }
 function build(d,settings=standard()){
  validate(settings); const rt=route(d),sh=d.shaft||{},spec=specAt(d,rt,rt.total),arr=arrival(sh,spec.outer,rt.total),launch=offset(sh,'launch');
  if(arr.tip<=launch)throw Error('押切位置が発進坑口以前です。到達条件を確認してください。');
  if(arr.mode==='inner'&&rt.segs.some(g=>g.k&&g.s+g.L>arr.tip-spec.len))throw Error('到達部が曲線です。個別の停止位置を指定してください。');
  const pitch=+(d.pipe?.dia||d.pipe?.size)>=800?10:5;
- let frontS=arr.tip;const pipes=[],joints=[];
+ let frontS=arr.tip;const pipes=[],joints=[],E=launchEnd(sh,specAt(d,rt,0).outer);
  const makePipe=(frontS,no)=>{
-  const sp=specAt(d,rt,frontS),front=rt.at(frontS);let lo=0,hi=Math.min(frontS,sp.len*1.6);
-  if(hi===frontS&&Math.hypot(front.X-rt.at(0).X,front.Y-rt.at(0).Y)<sp.len)lo=hi;
+  const sp=specAt(d,rt,frontS),front=rt.at(frontS);let lo=0,hi=Math.min(frontS-E,sp.len*1.6);
+  if(hi===frontS-E&&Math.hypot(front.X-rt.at(E).X,front.Y-rt.at(E).Y)<sp.len)lo=hi;
   else {if(Math.hypot(front.X-rt.at(frontS-hi).X,front.Y-rt.at(frontS-hi).Y)<sp.len)throw Error('曲線が管長に対して急すぎます。');for(let j=0;j<55;j++){const mid=(lo+hi)/2,q=rt.at(frontS-mid);if(Math.hypot(front.X-q.X,front.Y-q.Y)<sp.len)lo=mid;else hi=mid;}}
-  const rearS=Math.max(0,frontS-(lo+hi)/2),rear=rt.at(rearS),len=Math.hypot(front.X-rear.X,front.Y-rear.Y),th=Math.atan2(front.Y-rear.Y,front.X-rear.X);
+  const rearS=Math.max(E,frontS-(lo+hi)/2),rear=rt.at(rearS),len=Math.hypot(front.X-rear.X,front.Y-rear.Y),th=Math.atan2(front.Y-rear.Y,front.X-rear.X);
   const crossed=rt.segs.filter(g=>g.s>rearS+1e-6&&g.s<frontS-1e-6).map(g=>g.label);
   return {no,frontS,rearS,front,rear,th,...sp,len,nominalLen:sp.len,crossed,partial:len<sp.len-1e-6};
  };
- for(let no=1;frontS>1e-7;no++){
+ for(let no=1;frontS>E+1e-7;no++){
   if(no>10000)throw Error('管本数が10000本を超えます。管長と延長を確認してください。');
-  const pp=makePipe(frontS,no);pipes.push(pp);if(pp.rearS<1e-7)break;
+  const pp=makePipe(frontS,no);pipes.push(pp);if(pp.rearS<E+1e-7)break;
   const mat=material(settings,no,pitch);let backS=pp.rearS-mat.cushion/1000,next;
   // 後方管の端面を前方管の座標系へ変換する。全周材と上下90°材の全頂点が端面の手前に収まるまで離す。
   // 上下材の平面投影は |y|≦外半径/√2。側方面の厚さだけで間隔を決めると、この追加層が管へめり込む。
   const gapAt=s=>{
-   const q=makePipe(Math.max(s,1e-9),no+1),dx=pp.rear.X-q.front.X,dy=pp.rear.Y-q.front.Y,delta=q.th-pp.th,cs=Math.cos(delta);
+   const q=makePipe(Math.max(s,E+1e-9),no+1),dx=pp.rear.X-q.front.X,dy=pp.rear.Y-q.front.Y,delta=q.th-pp.th,cs=Math.cos(delta);
    if(cs<.1)throw Error('管の折れ角が大きすぎます。');
    const center=(dx*Math.cos(q.th)+dy*Math.sin(q.th))/cs,slope=Math.tan(delta),spread=pp.outer/2*Math.abs(slope);
    const full=center-spread-mat.cushion/1000,upper=center-spread/Math.SQRT2-mat.maximum/1000;
    return {q,center,slope,margin:Math.min(full,upper)};
   };
-  const need=mat.maximum/1000;let lo=0,hi=Math.min(pp.rearS,need+(pp.outer+spec.outer)*2);
+  const need=mat.maximum/1000;let lo=0,hi=Math.min(pp.rearS-E,need+(pp.outer+spec.outer)*2);
   if(gapAt(pp.rearS-hi).margin<0){throw Error('発進側の残りが目地だけになります。BP位置または材料構成を確認してください。');}
   for(let k=0;k<50;k++){const mid=(lo+hi)/2,z=gapAt(pp.rearS-mid);if(z.margin<0)lo=mid;else hi=mid;}
   backS=pp.rearS-(lo+hi)/2;const z=gapAt(backS);next=z.q;
@@ -118,7 +125,7 @@ function build(d,settings=standard()){
   frontS=backS;
  }
  if(settings.ranges.some(r=>r.to>joints.length))throw Error('再割付後の最終目地は'+joints.length+'です。範囲を修正してください。');
- return {rt,arr,launch,pipes,joints,settings,pitch,project:d};
+ return {rt,arr,launch,launchEnd:E,pipes,joints,settings,pitch,project:d};
 }
 const COLORS={PB:'#aa793b',A:'#2563eb',B:'#dc4b3f'},COL=['#2563eb','#dc4b3f','#14834e','#8344ba'];
 function color(L,m){return m.pattern==='PB'?COLORS.PB:COL[L.settings.patterns.findIndex(p=>p.name===m.pattern)%COL.length];}
