@@ -1341,7 +1341,7 @@ const APP_BUILD = 'M_APP_049';
 const APP_BUILD_DATE = '2026-12-13';
 // 更新番号。service-worker.js の CACHE_NAME と必ず同じ文字にする（版を上げるときは両方のファイルを同じ置き換えで直す）。
 // 画面に出して、新しい版に入れ替わったかを確かめられるようにする（2026-12-13）
-const APP_CACHE = 'm-app-005-v143';
+const APP_CACHE = 'm-app-005-v144';
 function applyBuildLabel() {
   const label = `${APP_BUILD}（${APP_BUILD_DATE}）・更新 ${APP_CACHE.replace(/^m-app-005-/, '')}`;
   document.title = `MYcurve 推進力設計 ${APP_BUILD}`;
@@ -1889,7 +1889,24 @@ function refreshPipeDiaOptions() {
   }).join('');
 }
 
+// 2026-12-13：呼び径の欄だけが、利用者の操作でもプログラムでもなく 250 に書き換わる事例があった（利用者の Chrome でだけ起きる・原因未特定）。
+// 正しく決まった呼び径を覚えておき、欄が勝手に変わったら元に戻して知らせる。呼び径を決める道は必ず onPipeDiaChange を通る。
+let pipeDiaExpected = null;
+const pipeDiaGuardLog = [];
+function guardPipeDia() {
+  if (pipeDiaExpected == null) return;
+  const sel = document.getElementById('pipeDia');
+  if (!sel || sel.value === pipeDiaExpected) return;
+  if (![...sel.options].some(o => o.value === pipeDiaExpected)) { pipeDiaExpected = sel.value; return; }
+  const was = sel.value;
+  sel.value = pipeDiaExpected;
+  pipeDiaGuardLog.push({ at: new Date().toLocaleTimeString('ja-JP'), from: was, to: pipeDiaExpected, page: (document.querySelector('.page.active') || {}).id || '' });
+  console.warn('呼び径の欄が勝手に書き換わったので戻しました', pipeDiaGuardLog[pipeDiaGuardLog.length - 1]);
+  showToast(`呼び径の欄が ${was} に変わっていたので ${pipeDiaExpected} に戻しました（${pipeDiaGuardLog[pipeDiaGuardLog.length - 1].at}）`);
+}
+setInterval(guardPipeDia, 400);
 function onPipeDiaChange() {
+  pipeDiaExpected = v('pipeDia');
   const dia = parseInt(v('pipeDia'));
   const cat = v('pipeCategory') || 'hume';
   const grade = v('pipeGrade') || '1shu';
@@ -4483,6 +4500,7 @@ function updateInputReadiness() {
 // 2026-12-13：呼び径の欄だけが書き換わり、外径などは別の径のまま、という食い違いを止める。
 // 実際に呼び径だけ 250・外径 0.960（800 の値）のまま軸力検証へ渡り、管割付図と判定がずれたことがある（原因は未特定）。
 function pipeDiaMismatch() {
+  guardPipeDia();
   const dia = parseInt(v('pipeDia'));
   const cat = v('pipeCategory') || 'hume', grade = v('pipeGrade') || '1shu';
   const tbl = (PIPE_DB[cat] || {})[grade];
@@ -5273,6 +5291,7 @@ function refreshForceIfCalculated() {
 }
 
 function calculate() {
+  guardPipeDia();   // 2026-12-13：呼び径の欄が勝手に変わっていないか
   if(pipeSpecNeedsReview || [...curves,...straightSpecs].some(q=>q.spec?.on&&q.spec.needsReview)){
     lastCalcResult=null;document.getElementById('calcResult').style.display='none';
     const err=document.getElementById('calcError');err.textContent='旧データの外圧種別と圧縮強度を選び直してください。';err.style.display='';
@@ -11249,6 +11268,7 @@ function currentLayoutSignature(){
  return PipeLayout.signature(d);
 }
 function getProjectData() {
+  guardPipeDia();   // 2026-12-13：呼び径の欄が勝手に変わっていないか
   return {
     version: 'M_APP_005',
     build: APP_BUILD,               // 95章: どの版で書き出したJSONかを残す
