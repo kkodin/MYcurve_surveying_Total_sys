@@ -232,6 +232,44 @@ tr.row-selected{background:#eff6ff}
   @page{margin:14mm 12mm}
 }
 </style>
+<script>
+/* ===== 文字の大きさ（Ctrl＋ホイール）2026-12-13 =====
+   ブラウザの拡大縮小（Ctrl＋ホイール・Ctrl＋＋／－／0）を止め、代わりに文字の大きさだけを変える。
+   画面の px 指定の文字を calc(px × var(--tz)) に置き換えて、--tz を 0.7〜2.0 で変える。
+   図（SVG）の中の文字は変えない。曲線プログラムと軸力検証は同じ置き場（同じオリジン）なので、大きさは両方で共通。
+   印刷・PDF は元の大きさ。 */
+(function(){
+  const KEY='appTextZoom', MIN=.7, MAX=2, ST=.1, root=document.documentElement;
+  let z=+localStorage.getItem(KEY)||1, acc=0, tip=null, tm=0;
+  const isSvg=s=>/svg|(^|[\s>+~,])(text|tspan)\b/.test(s||'');
+  const fix=st=>{ const v=st.getPropertyValue('font-size'); if(/^[\d.]+px$/.test(v.trim())) st.setProperty('font-size',`calc(${v.trim()} * var(--tz, 1))`,st.getPropertyPriority('font-size')); };
+  function rules(list){ for(const r of list){ if(r.cssRules&&!r.selectorText) rules(r.cssRules); else if(r.style&&!isSvg(r.selectorText)) fix(r.style); } }
+  function sheets(){ for(const s of document.styleSheets){ if(s.ownerNode&&s.ownerNode.id==='tzBase') continue; try{ rules(s.cssRules); }catch(e){} } }
+  function inline(n){ if(n.nodeType!==1) return;
+    const one=el=>{ if(!(el instanceof SVGElement)&&el.style&&el.style.fontSize) fix(el.style); };
+    one(n); n.querySelectorAll&&n.querySelectorAll('[style*="font-size"]').forEach(one); }
+  const base=document.createElement('style'); base.id='tzBase';
+  base.textContent='html{font-size:calc(16px * var(--tz, 1))} input,select,textarea,button{font-size:calc(13.333px * var(--tz, 1))} @media print{:root{--tz:1 !important}}';
+  document.head.insertBefore(base,document.head.firstChild);
+  function apply(){ root.style.setProperty('--tz',String(z)); }
+  function show(){ if(!tip){ tip=document.createElement('div');
+      tip.style.cssText='position:fixed;right:14px;bottom:14px;z-index:2147483647;background:rgba(0,0,0,.78);color:#fff;padding:7px 14px;border-radius:8px;font:14px sans-serif;pointer-events:none';
+      document.body.appendChild(tip); }
+    tip.textContent=`文字の大きさ ${Math.round(z*100)}%（Ctrl＋0 で 100%）`; tip.style.display='block';
+    clearTimeout(tm); tm=setTimeout(()=>tip.style.display='none',1600); }
+  function set(v){ z=Math.min(MAX,Math.max(MIN,Math.round(v*10)/10)); localStorage.setItem(KEY,String(z)); apply(); show(); }
+  // Ctrl＋ホイール（ノートPCのつまむ操作も同じ）。図の上でも文字の大きさを変える（図の拡大はホイールだけで行う）
+  window.addEventListener('wheel',e=>{ if(!e.ctrlKey) return; e.preventDefault(); e.stopPropagation();
+    acc+=e.deltaY; if(Math.abs(acc)<50) return; set(z+(acc<0?ST:-ST)); acc=0; },{passive:false,capture:true});
+  window.addEventListener('keydown',e=>{ if(!(e.ctrlKey||e.metaKey)||e.altKey) return; const k=e.key;
+    if(k==='+'||k==='='||k===';'){ e.preventDefault(); set(z+ST); } else if(k==='-'||k==='_'){ e.preventDefault(); set(z-ST); } else if(k==='0'){ e.preventDefault(); set(1); } },true);
+  apply(); sheets();
+  const start=()=>{ sheets(); inline(document.body);
+    new MutationObserver(ms=>{ for(const m of ms){ if(m.type==='childList') m.addedNodes.forEach(inline); else inline(m.target); } })
+      .observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['style']}); };
+  document.readyState==='loading'?document.addEventListener('DOMContentLoaded',start):start();
+})();
+</script>
 </head>
 <body>
 
@@ -1305,7 +1343,7 @@ const APP_BUILD = 'M_APP_049';
 const APP_BUILD_DATE = '2026-12-13';
 // 更新番号。service-worker.js の CACHE_NAME と必ず同じ文字にする（版を上げるときは両方のファイルを同じ置き換えで直す）。
 // 画面に出して、新しい版に入れ替わったかを確かめられるようにする（2026-12-13）
-const APP_CACHE = 'm-app-005-v138';
+const APP_CACHE = 'm-app-005-v139';
 function applyBuildLabel() {
   const label = `${APP_BUILD}（${APP_BUILD_DATE}）・更新 ${APP_CACHE.replace(/^m-app-005-/, '')}`;
   document.title = `MYcurve 推進力設計 ${APP_BUILD}`;
