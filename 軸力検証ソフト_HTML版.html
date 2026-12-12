@@ -1,6 +1,6 @@
 <!-- 軸力検証ソフト HTML版 — Excel vol_1.9 の計算エンジンを忠実移植 -->
 <meta charset="utf-8">
-<title>軸力検証ソフト（HTML版 vr015 2026-12-13 02:18）</title>
+<title>軸力検証ソフト（HTML版 vr015 2026-12-13 02:20）</title>
 <style>
   :root{
     --bg:#f4f6f8; --panel:#fff; --ink:#1a2733; --sub:#5b6b7a; --line:#d5dee6;
@@ -258,7 +258,7 @@
 </style>
 
 <div class="wrap">
-  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-13 02:18</span></h1>
+  <h1>軸力検証ソフト <span class="pill">HTML版 β</span> <span class="pill" id="buildTag" title="この画面の版とビルド日時。単体で開いても 曲線プログラムから開いても同じファイル（vr011〜）">vr015 2026-12-13 02:20</span></h1>
   <div class="muted">曲線推進工法における FJリング（推進力伝達材）の圧縮応力・開口長の検証。
     Excel vol_1.9 の計算エンジンを忠実移植（呼び径2200の実例で数値一致を確認済み）。</div>
 
@@ -1183,7 +1183,7 @@ function patternRanges(L){
  return out.map(r=>({...r,from:r.fromJ,to:r.toJ,color:color(L,r.m),
   text:(r.m.pattern==='PB'?(r.m.pul?'パルリングのみ':'伝達材なし'):'パターン'+r.m.pattern)+`（${r.fromJ}本～${r.toJ}本）`}));
 }
-function dimsInner(L,scale){
+function dimsInner(L,scale,vb){
  const sc=scale>0?scale:1,off=30/sc,row=26/sc,tk=5/sc,fs=12/sc;
  const nOf=p=>({x:-Math.sin(p.th),y:Math.cos(p.th)});
  const side=L.pipes.reduce((a,p)=>a+nOf(p).y,0)>0?-1:1;   // 画面の上側（BP などの文字の反対側）に引く
@@ -1191,14 +1191,18 @@ function dimsInner(L,scale){
  let h='';
  patternRanges(L).forEach((r,i)=>{
   const ps=L.pipes.slice(r.from-1,r.to);if(!ps.length)return;
-  const d=ps[0].outer/2+off+(i%2)*row,c=r.color;
+  const d=ps[0].outer/2+off,c=r.color;   // 範囲は重ならないので同じ高さにそろえる
   const line=[pt(ps[0].front,ps[0],d),...ps.map(p=>pt(p.rear,p,d))];
   h+=`<path d="M${line.map(q=>q.join(',')).join(' L')}" fill="none" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
   const ends=[[ps[0].front,ps[0]],[ps[ps.length-1].rear,ps[ps.length-1]]];
   ends.forEach(([P,p])=>{const a=pt(P,p,p.outer/2+2/sc),b=pt(P,p,d+tk);h+=`<path d="M${a.join(',')} L${b.join(',')}" stroke="${c}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
    const q=pt(P,p,d);h+=`<circle cx="${q[0]}" cy="${q[1]}" r="${2.2/sc}" fill="${c}"/>`;});
   // 文字は範囲の真ん中の管の位置に、線の外側へ。逆さにならないよう向きをそろえる
-  const mid=ps[Math.floor(ps.length/2)],C={X:(mid.front.X+mid.rear.X)/2,Y:(mid.front.Y+mid.rear.Y)/2},t=pt(C,mid,d+fs*.85);
+  // 拡大しているときは、画面に見えている管のうち画面の中心に近い管の位置に文字を置く（範囲の真ん中が画面外だと文字が消えるため）
+  let mid=ps[Math.floor(ps.length/2)];
+  if(vb&&vb.width>0){const mx=vb.width*.08,my=vb.height*.08,inV=p=>{const X=(p.front.X+p.rear.X)/2,Y=(p.front.Y+p.rear.Y)/2;return X>vb.x+mx&&X<vb.x+vb.width-mx&&Y>vb.y+my&&Y<vb.y+vb.height-my;};
+   const vis=ps.filter(inV);if(vis.length&&vis.length<ps.length)mid=vis[Math.floor(vis.length/2)];}   // 見えている部分の真ん中（隣の範囲の文字とぶつからない）
+  const C={X:(mid.front.X+mid.rear.X)/2,Y:(mid.front.Y+mid.rear.Y)/2},span=ps.reduce((a,p)=>a+p.len,0),tw=r.text.length*fs*.95,t=pt(C,mid,d+fs*.85+(tw>span&&i%2?fs*1.4:0));   // 線は同じ高さ。範囲より文字が長いときだけ文字を一段外へ
   let deg=mid.th*180/Math.PI;if(deg>90)deg-=180;if(deg<-90)deg+=180;
   h+=`<text x="${t[0]}" y="${t[1]}" font-size="${fs}" fill="${c}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${deg} ${t[0]} ${t[1]})" style="paint-order:stroke;stroke:#fff;stroke-width:${3/sc}px">${esc(r.text)}</text>`;
  });
@@ -1261,7 +1265,7 @@ function updateDisplay(svg,L){
  svg.classList.remove('pl-overview','pl-section','pl-detail-view');
  svg.classList.add(mode==='detail'?'pl-detail-view':'pl-'+mode);
  svg.dataset.display=mode;
- const dg=svg.querySelector('.pl-dims');if(dg&&dg.dataset.scale!==String(scale)){dg.innerHTML=dimsInner(L,scale);dg.dataset.scale=String(scale);}
+ const dg=svg.querySelector('.pl-dims');if(dg){const vb=svg.viewBox.baseVal,key=[scale,vb.x,vb.y,vb.width,vb.height].join(',');if(dg.dataset.key!==key){dg.innerHTML=dimsInner(L,scale,vb);dg.dataset.key=key;}}
  const pitch=Math.min(...L.pipes.filter(p=>!p.partial).map(p=>p.len))*scale;
  const stride=[1,5,10,20,50,100,200,500,1000].find(n=>n*pitch>=42)||1000;
  svg.querySelectorAll('[data-pipe]').forEach(g=>{
@@ -5075,7 +5079,7 @@ function importMyCurve(d){
 const MY_HANDOFF_KEY = 'mycurve_jikuryoku_handoff_v1';
 const MY_RETURN_KEY  = 'mycurve_jikuryoku_return_v1';
 const MY_EMBED_FORMAT = 'JIKURYOKU_EMBED_v1';
-const APP_BUILD_TAG = 'vr015 2026-12-13 02:18';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
+const APP_BUILD_TAG = 'vr015 2026-12-13 02:20';   // build.py が「vr011 2026-11-08 10:00」の形に置き換える
 const MY_SOURCE = '軸力検証ソフト HTML版 ' + APP_BUILD_TAG;
 /* vr011: JSON を1つの形にそろえる（曲線プログラムでも軸力検証でも開ける）。
    共通の形＝曲線プログラムの現場JSON。軸力検証の入力・結果はその jikuryoku（JIKURYOKU_EMBED_v1）に入る。

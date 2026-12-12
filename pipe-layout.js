@@ -198,7 +198,7 @@ function patternRanges(L){
  return out.map(r=>({...r,from:r.fromJ,to:r.toJ,color:color(L,r.m),
   text:(r.m.pattern==='PB'?(r.m.pul?'パルリングのみ':'伝達材なし'):'パターン'+r.m.pattern)+`（${r.fromJ}本～${r.toJ}本）`}));
 }
-function dimsInner(L,scale){
+function dimsInner(L,scale,vb){
  const sc=scale>0?scale:1,off=30/sc,row=26/sc,tk=5/sc,fs=12/sc;
  const nOf=p=>({x:-Math.sin(p.th),y:Math.cos(p.th)});
  const side=L.pipes.reduce((a,p)=>a+nOf(p).y,0)>0?-1:1;   // 画面の上側（BP などの文字の反対側）に引く
@@ -206,14 +206,18 @@ function dimsInner(L,scale){
  let h='';
  patternRanges(L).forEach((r,i)=>{
   const ps=L.pipes.slice(r.from-1,r.to);if(!ps.length)return;
-  const d=ps[0].outer/2+off+(i%2)*row,c=r.color;
+  const d=ps[0].outer/2+off,c=r.color;   // 範囲は重ならないので同じ高さにそろえる
   const line=[pt(ps[0].front,ps[0],d),...ps.map(p=>pt(p.rear,p,d))];
   h+=`<path d="M${line.map(q=>q.join(',')).join(' L')}" fill="none" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
   const ends=[[ps[0].front,ps[0]],[ps[ps.length-1].rear,ps[ps.length-1]]];
   ends.forEach(([P,p])=>{const a=pt(P,p,p.outer/2+2/sc),b=pt(P,p,d+tk);h+=`<path d="M${a.join(',')} L${b.join(',')}" stroke="${c}" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
    const q=pt(P,p,d);h+=`<circle cx="${q[0]}" cy="${q[1]}" r="${2.2/sc}" fill="${c}"/>`;});
   // 文字は範囲の真ん中の管の位置に、線の外側へ。逆さにならないよう向きをそろえる
-  const mid=ps[Math.floor(ps.length/2)],C={X:(mid.front.X+mid.rear.X)/2,Y:(mid.front.Y+mid.rear.Y)/2},t=pt(C,mid,d+fs*.85);
+  // 拡大しているときは、画面に見えている管のうち画面の中心に近い管の位置に文字を置く（範囲の真ん中が画面外だと文字が消えるため）
+  let mid=ps[Math.floor(ps.length/2)];
+  if(vb&&vb.width>0){const mx=vb.width*.08,my=vb.height*.08,inV=p=>{const X=(p.front.X+p.rear.X)/2,Y=(p.front.Y+p.rear.Y)/2;return X>vb.x+mx&&X<vb.x+vb.width-mx&&Y>vb.y+my&&Y<vb.y+vb.height-my;};
+   const vis=ps.filter(inV);if(vis.length&&vis.length<ps.length)mid=vis[Math.floor(vis.length/2)];}   // 見えている部分の真ん中（隣の範囲の文字とぶつからない）
+  const C={X:(mid.front.X+mid.rear.X)/2,Y:(mid.front.Y+mid.rear.Y)/2},span=ps.reduce((a,p)=>a+p.len,0),tw=r.text.length*fs*.95,t=pt(C,mid,d+fs*.85+(tw>span&&i%2?fs*1.4:0));   // 線は同じ高さ。範囲より文字が長いときだけ文字を一段外へ
   let deg=mid.th*180/Math.PI;if(deg>90)deg-=180;if(deg<-90)deg+=180;
   h+=`<text x="${t[0]}" y="${t[1]}" font-size="${fs}" fill="${c}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${deg} ${t[0]} ${t[1]})" style="paint-order:stroke;stroke:#fff;stroke-width:${3/sc}px">${esc(r.text)}</text>`;
  });
@@ -276,7 +280,7 @@ function updateDisplay(svg,L){
  svg.classList.remove('pl-overview','pl-section','pl-detail-view');
  svg.classList.add(mode==='detail'?'pl-detail-view':'pl-'+mode);
  svg.dataset.display=mode;
- const dg=svg.querySelector('.pl-dims');if(dg&&dg.dataset.scale!==String(scale)){dg.innerHTML=dimsInner(L,scale);dg.dataset.scale=String(scale);}
+ const dg=svg.querySelector('.pl-dims');if(dg){const vb=svg.viewBox.baseVal,key=[scale,vb.x,vb.y,vb.width,vb.height].join(',');if(dg.dataset.key!==key){dg.innerHTML=dimsInner(L,scale,vb);dg.dataset.key=key;}}
  const pitch=Math.min(...L.pipes.filter(p=>!p.partial).map(p=>p.len))*scale;
  const stride=[1,5,10,20,50,100,200,500,1000].find(n=>n*pitch>=42)||1000;
  svg.querySelectorAll('[data-pipe]').forEach(g=>{
